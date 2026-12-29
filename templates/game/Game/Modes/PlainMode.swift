@@ -1,28 +1,30 @@
 import UIKit
-import StillKit
+import FreeKit
 
-/// A quiet mode with neither undo nor settings.
+/// A simple mode with an optional on-screen menu button alongside two-finger tap.
 ///
-/// Drag the pebble around the canvas; it settles calmly with a soft touch haptic.
+/// Drag the piece around the canvas, or tap it to bounce through the five FreeKit colours.
 @MainActor
-final class PlainMode: StillGameMode {
+final class PlainMode: FreeGameMode {
     static let id = "plain"
 
-    let title = "Drift"
-    let detail: String? = "A single quiet pebble with neither undo nor settings."
+    let title = "Bounce"
+    let detail: String? = "Drag or tap the piece, with an optional on-screen menu button."
 
     private var canvasView: PlainCanvasView?
 
-    func makeGameView(context: StillModeContext) -> UIView {
-        let view = PlainCanvasView()
+    func makeGameView(context: FreeModeContext) -> UIView {
+        let view = PlainCanvasView(onOpenMenu: {
+            context.openMenu()
+        })
         canvasView = view
         return view
     }
 
-    func splashLanding(in gameView: UIView, carriedFrame: CGRect) -> StillSplashLanding? {
+    func splashLanding(in gameView: UIView, carriedFrame: CGRect) -> FreeSplashLanding? {
         guard let canvasView else { return nil }
         canvasView.layoutIfNeeded()
-        return StillSplashLanding(onto: canvasView.pebble, in: gameView)
+        return FreeSplashLanding(onto: canvasView.pebble, in: gameView)
     }
 
     func begin() {
@@ -32,22 +34,42 @@ final class PlainMode: StillGameMode {
 
 @MainActor
 private final class PlainCanvasView: UIView {
-    let pebble = StillPebbleView(color: Still.pieceStrong)
-    private let pebbleDiameter: CGFloat = 56
+    let pebble = FreePebbleView(color: Free.coral)
+    private let pebbleDiameter: CGFloat = 60
+    private var colorIndex = 0
     private var hasPositioned = false
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = Still.canvas
+    init(onOpenMenu: @escaping @MainActor () -> Void) {
+        super.init(frame: .zero)
+        backgroundColor = Free.canvas
 
         pebble.frame = CGRect(x: 0, y: 0, width: pebbleDiameter, height: pebbleDiameter)
         pebble.isAccessibilityElement = true
-        pebble.accessibilityLabel = "Pebble"
-        pebble.accessibilityHint = "Drag to move across the canvas"
+        pebble.accessibilityLabel = "Play piece"
+        pebble.accessibilityHint = "Drag to move or tap to change colour"
         addSubview(pebble)
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pebble.addGestureRecognizer(pan)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        pebble.addGestureRecognizer(tap)
+
+        // Optional on-screen menu button (helpful for younger kids alongside two-finger tap).
+        var menuConfig = UIButton.Configuration.freeSecondary("Menu")
+        menuConfig.buttonSize = .small
+        let menuButton = UIButton(configuration: menuConfig)
+        menuButton.translatesAutoresizingMaskIntoConstraints = false
+        menuButton.addAction(UIAction { _ in
+            FreeHaptics.touch()
+            onOpenMenu()
+        }, for: .primaryActionTriggered)
+        addSubview(menuButton)
+
+        NSLayoutConstraint.activate([
+            menuButton.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: FreeSpace.s3),
+            menuButton.trailingAnchor.constraint(equalTo: layoutMarginsGuide.trailingAnchor),
+        ])
     }
 
     @available(*, unavailable)
@@ -68,7 +90,7 @@ private final class PlainCanvasView: UIView {
         guard bounds.width > 0, bounds.height > 0 else { return }
         let target = CGPoint(x: bounds.midX, y: bounds.midY)
         if animated {
-            StillMotion.animate { self.pebble.center = target }
+            FreeMotion.animate { self.pebble.center = target }
         } else {
             pebble.center = target
         }
@@ -76,11 +98,22 @@ private final class PlainCanvasView: UIView {
 
     private func clampedPoint(_ point: CGPoint) -> CGPoint {
         let inset = safeAreaInsets
-        let half = pebbleDiameter / 2 + StillSpace.s4
+        let half = pebbleDiameter / 2 + FreeSpace.s4
         return CGPoint(
             x: min(max(point.x, inset.left + half), bounds.width - inset.right - half),
             y: min(max(point.y, inset.top + half), bounds.height - inset.bottom - half)
         )
+    }
+
+    @objc private func handleTap() {
+        colorIndex = (colorIndex + 1) % Free.playPalette.count
+        let nextColor = Free.playPalette[colorIndex]
+        FreeHaptics.pop()
+        pebble.transform = CGAffineTransform(scaleX: 1.18, y: 1.18)
+        FreeMotion.pop {
+            self.pebble.backgroundColor = nextColor
+            self.pebble.transform = .identity
+        }
     }
 
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
@@ -88,13 +121,13 @@ private final class PlainCanvasView: UIView {
 
         switch gesture.state {
         case .began:
-            StillHaptics.prepare()
+            FreeHaptics.prepare()
             setLifted(true)
         case .changed:
             pebble.center = clamped
         case .ended, .cancelled:
             setLifted(false)
-            StillHaptics.touch()
+            FreeHaptics.touch()
         default:
             break
         }
@@ -102,8 +135,8 @@ private final class PlainCanvasView: UIView {
 
     private func setLifted(_ lifted: Bool) {
         let isDark = traitCollection.userInterfaceStyle == .dark
-        let shadowColor = (isDark ? Still.background : Still.pieceStrong).resolvedColor(with: traitCollection)
-        StillMotion.animate {
+        let shadowColor = (isDark ? Free.background : Free.midnight).resolvedColor(with: traitCollection)
+        FreeMotion.animate {
             self.pebble.layer.shadowColor = shadowColor.cgColor
             self.pebble.layer.shadowOpacity = lifted ? (isDark ? 0.45 : 0.16) : 0
             self.pebble.layer.shadowRadius = lifted ? 12 : 0

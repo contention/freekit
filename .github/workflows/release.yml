@@ -1,8 +1,8 @@
 name: Release
 
-# Tags and releases StillKit whenever VERSION changes on main.
+# Tags and releases FreeKit whenever VERSION changes on main.
 #
-# To release: put the new version in VERSION (for example 0.1.0) in the same commit as the
+# To release: put the new version in VERSION (for example 0.6.0) in the same commit as the
 # changes it ships, and push to main. This builds the package, then creates the tag and a
 # GitHub release with generated notes. Tags have no "v" prefix, matching the existing ones.
 #
@@ -65,7 +65,7 @@ jobs:
 
       - name: Build
         if: steps.version.outputs.release == 'true'
-        run: xcodebuild -scheme StillKit -destination 'generic/platform=iOS Simulator' build
+        run: xcodebuild -scheme FreeKit -destination 'generic/platform=iOS Simulator' build
 
       - name: Tag and release
         if: steps.version.outputs.release == 'true'

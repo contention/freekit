@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Thin wrapper that builds and runs the still-setup Swift CLI from any terminal
+# Thin wrapper that builds and runs the free-setup Swift CLI from any terminal
 # or VS Code / SweetPad without opening Xcode.
 #
 # Usage:
@@ -9,9 +9,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-TOOL_DIR="$REPO_ROOT/Tools/still-setup"
+TOOL_DIR="$REPO_ROOT/Tools/free-setup"
 
-swift build --package-path "$TOOL_DIR" -c release --product still-setup >/dev/null
+swift build --package-path "$TOOL_DIR" -c release --product free-setup >/dev/null
 BIN_DIR="$(swift build --package-path "$TOOL_DIR" -c release --show-bin-path)"
 
-exec "$BIN_DIR/still-setup" --repo-root "$REPO_ROOT" "$@"
+exec "$BIN_DIR/free-setup" --repo-root "$REPO_ROOT" "$@"

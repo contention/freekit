@@ -1,0 +1,20 @@
+/* Shared FreeKit series copy */
+"series.section.title" = "FreeKit";
+"series.promise" = "100% free. No ads, no in-app purchases, no subscriptions, no accounts, no tracking.";
+"series.privacy" = "Settings and progress stay on this device.";
+"series.moreApps" = "More FreeKit games";
+"series.gesture.menu" = "Tap with two fingers anywhere to open the menu.";
+"series.gesture.undoShake" = "Shake your device to undo.";
+"series.gesture.undoMenu" = "Use the undo button on the current mode row.";
+
+/* Shell UI copy */
+"shell.hint.menu" = "Tap with two fingers to open the menu.";
+"shell.hint.undo" = "Shake to undo.";
+"shell.menu.modesHeader" = "Game mode";
+"shell.menu.howToPlayHeader" = "How to play";
+"shell.action.openMenu" = "Open menu";
+"shell.action.undo" = "Undo";
+"shell.action.settings" = "Settings";
+"shell.action.newGame" = "New game";
+"shell.action.clearBoard" = "Clear the board";
+"shell.action.cancel" = "Cancel";

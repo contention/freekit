@@ -1,5 +1,5 @@
 import UIKit
-import StillKit
+import FreeKit
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -7,6 +7,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
-        window = StillGameHost.launch(StillSampleGame(), in: windowScene)
+        window = FreeGameHost.launch(FreeSampleGame(), in: windowScene)
     }
 }

@@ -1,11 +1,11 @@
-# StillKit
+# FreeKit
 
-The shared look, feel and game shell for the Still series: small, calm, free iOS apps and toys. No ads, no tracking, no accounts. Ever.
+The shared visual identity and game shell for **100% free iOS games and apps for kids and families**. Zero ads, zero purchase cost, zero in-app purchases, zero subscriptions, zero accounts, zero tracking. Ever.
 
-StillKit provides two layers:
+FreeKit provides two layers:
 
-1. **The game shell (`StillGameHost`)**: owns the window, cold-launch splash and carry-over transition, mode switching, series menu, declarative mode settings screens, `UserDefaults` persistence, two-finger tap, shake to undo, gesture hints, VoiceOver wiring and shared series copy. A Still game writes only its splash and its game modes (`StillGame`, `StillSplash`, `StillGameMode`, `StillSetting`).
-2. **Visual primitives**: semantic colour roles (`Still.*`), SF Pro Rounded display type (`StillFont`), capsule button presets, continuous corners (`StillRadius`), spacing (`StillSpace`), inset-grouped lists (`StillList`), bounce-free motion (`StillMotion`) and soft haptics (`StillHaptics`). Used inside game views and by non-game Still apps.
+1. **The game shell (`FreeGameHost`)**: owns the window, cold-launch splash and carry-over transition, mode switching, series menu, declarative mode settings screens, `UserDefaults` persistence (with automatic migration from legacy `StillKit.*` keys), two-finger tap, shake to undo, optional on-screen `context.openMenu()` / `context.undo()` hooks, gesture hints, VoiceOver wiring and shared series copy. A FreeKit game writes its splash and its game modes (`FreeGame`, `FreeSplash`, `FreeGameMode`, `FreeSetting`).
+2. **Visual primitives**: the vibrant five-colour core palette (`Free.coral` `#EF476F`, `Free.sun` `#FFD166`, `Free.mint` `#06D6A0`, `Free.ocean` `#118AB2`, `Free.midnight` `#073B4C`, `Free.playPalette`), WCAG-verified semantic UI roles (`Free.*`), SF Pro Rounded display type (`FreeFont`), capsule button presets, continuous corners (`FreeRadius`), spacing (`FreeSpace`), inset-grouped lists (`FreeList`), smooth and bouncy springs (`FreeMotion`) and expressive haptics (`FreeHaptics`).
 
 ## Starting a new game app
 
@@ -15,21 +15,21 @@ Run the setup script against a fresh iOS app `.xcodeproj` (iOS 17 or later) from
 scripts/new-app.sh /path/to/MyGame/MyGame.xcodeproj
 ```
 
-The script builds and runs `Tools/still-setup/`, which parses the `.xcodeproj` directly:
+The script builds and runs `Tools/free-setup/`, which parses the `.xcodeproj` directly:
 
 - Checks the deployment target is iOS 17.0 or later.
-- Adds the StillKit package dependency (`https://github.com/contention/StillKit`, Up to Next Major) and links it to the app target.
-- Copies the starter game from `templates/game/` (`<App>Game.swift`, `<App>Splash.swift`, blank modes, one-line `SceneDelegate.swift`, `AccentColor`, `LaunchBackground` on `Still.canvas`, `Info.plist`, `CLAUDE.md`). Supports both Xcode 16+ synchronized folders and classic `PBXGroup` projects.
+- Adds the FreeKit package dependency (`https://github.com/contention/FreeKit`, Up to Next Major) and links it to the app target.
+- Copies the starter game from `templates/game/` (`<App>Game.swift`, `<App>Splash.swift`, sample modes, one-line `SceneDelegate.swift`, `AccentColor`, `LaunchBackground` on `Free.canvas`, `Info.plist`, `CLAUDE.md`). Supports both Xcode 16+ synchronized folders and classic `PBXGroup` projects.
 - Removes untouched Xcode template `ViewController.swift` and `Main.storyboard` files.
 - Builds for `generic/platform=iOS Simulator` to confirm everything compiles.
 
-Pass `--files-only` when migrating an existing app that already depends on StillKit.
+Pass `--files-only` when migrating an existing app that already depends on FreeKit.
 
 ## Minimal app entry point
 
 ```swift
 import UIKit
-import StillKit
+import FreeKit
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -37,29 +37,29 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
-        window = StillGameHost.launch(MyGame(), in: windowScene)
+        window = FreeGameHost.launch(MyGame(), in: windowScene)
     }
 }
 ```
 
 ## Running the showcase on a device
 
-`Showcase/StillShowcase.xcodeproj` references StillKit by local path so it always builds against the working tree. It includes catalogue screens for every public primitive (with live WCAG contrast ratios, Dynamic Type sizes, buttons, corners, spacing, lists, motion and haptics) plus the sample game built directly from `templates/game/`.
+`Showcase/FreeShowcase.xcodeproj` references FreeKit by local path so it always builds against the working tree. It includes catalogue screens for every public primitive (with the five core play colours, live WCAG contrast ratios, Dynamic Type sizes, buttons, corners, spacing, lists, smooth & playful motion and haptics) plus the sample game built directly from `templates/game/`.
 
 To install on a physical iPhone with a personal team:
 
 1. Copy `Showcase/Config/Local.xcconfig.example` to `Showcase/Config/Local.xcconfig` and fill in your `DEVELOPMENT_TEAM` (and optional `PRODUCT_BUNDLE_IDENTIFIER`).
-2. Open `Showcase/StillShowcase.xcodeproj` in Xcode (or build from VS Code with SweetPad), select your iPhone and run.
+2. Open `Showcase/FreeShowcase.xcodeproj` in Xcode (or build from VS Code with SweetPad), select your iPhone and run.
 
 ## Non-game apps
 
-Non-game apps continue to use the public visual primitives directly with `StillAppearance.apply(to: window)` in their scene delegate and `AccentColor` set to `#4B6E68` (Any) and `#99B59D` (Dark).
+Non-game apps use the public visual primitives directly with `FreeAppearance.apply(to: window)` in their scene delegate and `AccentColor` set to `#0C6E8F` (Any) and `#4AC4E8` (Dark).
 
 ## Docs
 
-- `docs/brand.md`: the rules (colour roles, type, shape, motion, splash, series copy, voice).
-- `docs/uikit.md`: building games with `StillGameHost` and layering primitives over UIKit.
-- `AGENTS.md`: instructions for agents starting a new app, adopting StillKit in an existing app, or changing StillKit itself.
+- `docs/brand.md`: the rules (mission, core colour palette, semantic roles, type, shape, motion, splash, series copy).
+- `docs/uikit.md`: building games with `FreeGameHost` and layering primitives over UIKit.
+- `AGENTS.md`: instructions for agents starting a new app, adopting/migrating to FreeKit, or changing FreeKit itself.
 
 ## Releasing
 

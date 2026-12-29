@@ -1,40 +1,40 @@
 import UIKit
-import StillKit
+import FreeKit
 
-/// A mode exercising all four `StillSetting` kinds: toggle, choice, stepper and slider.
+/// A mode exercising all four `FreeSetting` kinds: toggle, choice, stepper and slider.
 ///
 /// Changes made in the menu's settings screen apply live and persist between launches.
 @MainActor
-final class SettingsMode: StillGameMode {
+final class SettingsMode: FreeGameMode {
     static let id = "settings"
 
-    let title = "Garden"
-    let detail: String? = "Pebbles shaped by toggle, choice, stepper and slider settings."
+    let title = "Orbit"
+    let detail: String? = "Pieces shaped by toggle, choice, stepper and slider settings."
 
-    let settings: [StillSetting] = [
+    let settings: [FreeSetting] = [
         .toggle("Outer ring", key: "ring", default: true),
         .choice("Arrangement", key: "arrangement", options: ["Circle", "Line", "Arc"], default: "Circle"),
-        .stepper("Pebbles", key: "pebbles", range: 1...9, default: 5),
+        .stepper("Pieces", key: "pebbles", range: 1...9, default: 5),
         .slider("Scale", key: "scale", range: 0.6...1.4, default: 1.0, valueLabel: { value in
             "\(Int((value * 100).rounded()))%"
         }),
     ]
 
-    private var canvasView: GardenCanvasView?
-    private var activeContext: StillModeContext?
+    private var canvasView: OrbitCanvasView?
+    private var activeContext: FreeModeContext?
 
-    func makeGameView(context: StillModeContext) -> UIView {
+    func makeGameView(context: FreeModeContext) -> UIView {
         activeContext = context
-        let view = GardenCanvasView()
+        let view = OrbitCanvasView()
         canvasView = view
         applySettings(from: context, animated: false)
         return view
     }
 
-    func splashLanding(in gameView: UIView, carriedFrame: CGRect) -> StillSplashLanding? {
+    func splashLanding(in gameView: UIView, carriedFrame: CGRect) -> FreeSplashLanding? {
         guard let canvasView, let first = canvasView.primaryPebble else { return nil }
         canvasView.layoutIfNeeded()
-        return StillSplashLanding(onto: first, in: gameView)
+        return FreeSplashLanding(onto: first, in: gameView)
     }
 
     func begin() {
@@ -42,12 +42,12 @@ final class SettingsMode: StillGameMode {
         applySettings(from: activeContext, animated: false)
     }
 
-    func settingDidChange(key: String, context: StillModeContext) {
+    func settingDidChange(key: String, context: FreeModeContext) {
         activeContext = context
         applySettings(from: context, animated: true)
     }
 
-    private func applySettings(from context: StillModeContext, animated: Bool) {
+    private func applySettings(from context: FreeModeContext, animated: Bool) {
         canvasView?.configure(
             showsRing: context.settings.bool("ring"),
             arrangement: context.settings.string("arrangement"),
@@ -59,9 +59,9 @@ final class SettingsMode: StillGameMode {
 }
 
 @MainActor
-private final class GardenCanvasView: UIView {
-    private let ringView = StillRingView()
-    private var pebbles: [StillPebbleView] = []
+private final class OrbitCanvasView: UIView {
+    private let ringView = FreeRingView()
+    private var pebbles: [FreePebbleView] = []
     private var showsRing = true
     private var arrangement = "Circle"
     private var count = 5
@@ -71,7 +71,7 @@ private final class GardenCanvasView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = Still.canvas
+        backgroundColor = Free.canvas
         ringView.isAccessibilityElement = false
         addSubview(ringView)
     }
@@ -85,11 +85,12 @@ private final class GardenCanvasView: UIView {
         self.count = count
         self.scale = scale
 
+        let palette = [Free.coral, Free.sun, Free.mint, Free.ocean, Free.pieceStrong]
         while pebbles.count < count {
-            let color: UIColor = pebbles.isEmpty ? Still.pieceStrong : (pebbles.count % 2 == 1 ? Still.pieceMid : Still.pieceAmbient)
-            let pebble = StillPebbleView(color: color)
+            let color = palette[pebbles.count % palette.count]
+            let pebble = FreePebbleView(color: color)
             pebble.isAccessibilityElement = true
-            pebble.accessibilityLabel = "Pebble \(pebbles.count + 1)"
+            pebble.accessibilityLabel = "Piece \(pebbles.count + 1)"
             addSubview(pebble)
             pebbles.append(pebble)
         }
@@ -98,7 +99,7 @@ private final class GardenCanvasView: UIView {
         }
 
         if animated {
-            StillMotion.animate { self.layoutElements() }
+            FreeMotion.pop { self.layoutElements() }
         } else {
             layoutElements()
         }
@@ -113,7 +114,7 @@ private final class GardenCanvasView: UIView {
         guard bounds.width > 0, bounds.height > 0 else { return }
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
         let orbit = min(bounds.width, bounds.height) * 0.28 * scale
-        let diameter = 36 * scale
+        let diameter = 38 * scale
 
         ringView.alpha = showsRing ? 1 : 0
         ringView.frame = CGRect(x: center.x - orbit, y: center.y - orbit,
@@ -126,7 +127,7 @@ private final class GardenCanvasView: UIView {
             } else {
                 switch arrangement {
                 case "Line":
-                    let span = min(bounds.width - StillSpace.s8 * 2, orbit * 2.2)
+                    let span = min(bounds.width - FreeSpace.s8 * 2, orbit * 2.2)
                     let t = CGFloat(index) / CGFloat(max(1, count - 1)) - 0.5
                     point = CGPoint(x: center.x + t * span, y: center.y)
                 case "Arc":

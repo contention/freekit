@@ -1,23 +1,23 @@
 import UIKit
-import StillKit
+import FreeKit
 
 /// A mode that supports shake to undo and a clear row action.
 ///
-/// Tap anywhere on the canvas to step the pebble to that spot, leaving quiet stones behind.
+/// Tap anywhere on the canvas to hop the piece to that spot, leaving colourful dots behind.
 /// Shake the device (or use the menu's Undo button when Shake to Undo is off) to step back.
 @MainActor
-final class UndoMode: StillGameMode {
+final class UndoMode: FreeGameMode {
     static let id = "undo"
 
-    let title = "Trace"
-    let detail: String? = "Tap to place stepping stones. Shake to undo."
+    let title = "Trail"
+    let detail: String? = "Tap to drop colourful stepping stones. Shake to undo."
     let supportsUndo = true
 
     var canUndo: Bool {
         canvasView?.canUndo ?? false
     }
 
-    var actions: [StillModeAction] {
+    var actions: [FreeModeAction] {
         guard let canvasView, canvasView.canUndo else { return [] }
         return [
             .clear { [weak self] in
@@ -27,21 +27,21 @@ final class UndoMode: StillGameMode {
     }
 
     var howToPlay: [String] {
-        ["Tap anywhere to place a stepping stone."]
+        ["Tap anywhere to place a colourful stepping stone."]
     }
 
     private var canvasView: TraceCanvasView?
 
-    func makeGameView(context: StillModeContext) -> UIView {
+    func makeGameView(context: FreeModeContext) -> UIView {
         let view = TraceCanvasView()
         canvasView = view
         return view
     }
 
-    func splashLanding(in gameView: UIView, carriedFrame: CGRect) -> StillSplashLanding? {
+    func splashLanding(in gameView: UIView, carriedFrame: CGRect) -> FreeSplashLanding? {
         guard let canvasView else { return nil }
         canvasView.layoutIfNeeded()
-        return StillSplashLanding(onto: canvasView.activePebble, in: gameView)
+        return FreeSplashLanding(onto: canvasView.activePebble, in: gameView)
     }
 
     func begin() {
@@ -55,9 +55,9 @@ final class UndoMode: StillGameMode {
 
 @MainActor
 private final class TraceCanvasView: UIView {
-    let activePebble = StillPebbleView(color: Still.pieceStrong)
-    private let activeSize: CGFloat = 44
-    private let stoneSize: CGFloat = 20
+    let activePebble = FreePebbleView(color: Free.coral)
+    private let activeSize: CGFloat = 46
+    private let stoneSize: CGFloat = 22
     private var history: [CGPoint] = []
     private var stones: [UIView] = []
     private var hasPositioned = false
@@ -66,11 +66,11 @@ private final class TraceCanvasView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = Still.canvas
+        backgroundColor = Free.canvas
 
         activePebble.frame = CGRect(x: 0, y: 0, width: activeSize, height: activeSize)
         activePebble.isAccessibilityElement = true
-        activePebble.accessibilityLabel = "Active pebble"
+        activePebble.accessibilityLabel = "Active piece"
         addSubview(activePebble)
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
@@ -101,7 +101,8 @@ private final class TraceCanvasView: UIView {
         let previous = activePebble.center
         history.append(previous)
 
-        let stone = StillPebbleView(color: Still.pieceAmbient)
+        let trailColors = [Free.sun, Free.mint, Free.ocean, Free.coral]
+        let stone = FreePebbleView(color: trailColors[stones.count % trailColors.count])
         stone.frame = CGRect(x: 0, y: 0, width: stoneSize, height: stoneSize)
         stone.center = previous
         stone.alpha = 0
@@ -109,8 +110,8 @@ private final class TraceCanvasView: UIView {
         insertSubview(stone, belowSubview: activePebble)
         stones.append(stone)
 
-        StillHaptics.touch()
-        StillMotion.animate {
+        FreeHaptics.pop()
+        FreeMotion.pop {
             stone.alpha = 1
             self.activePebble.center = point
         }
@@ -119,8 +120,8 @@ private final class TraceCanvasView: UIView {
     func undoStep() {
         guard let previous = history.popLast() else { return }
         let removedStone = stones.popLast()
-        StillHaptics.tick()
-        StillMotion.animate({
+        FreeHaptics.tick()
+        FreeMotion.animate({
             self.activePebble.center = previous
             removedStone?.alpha = 0
         }, completion: { _ in
@@ -133,8 +134,8 @@ private final class TraceCanvasView: UIView {
         stones.removeAll()
         history.removeAll()
         let home = defaultPoint()
-        StillHaptics.touch()
-        StillMotion.animate({
+        FreeHaptics.touch()
+        FreeMotion.animate({
             self.activePebble.center = home
             toRemove.forEach { $0.alpha = 0 }
         }, completion: { _ in

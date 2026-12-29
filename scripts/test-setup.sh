@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# End-to-end smoke test for scripts/new-app.sh and Tools/still-setup.
+# End-to-end smoke test for scripts/new-app.sh and Tools/free-setup.
 # Creates freshly generated iOS projects (both classic PBXGroup and Xcode 16+
 # synchronized folder), verifies iOS <17 rejection, runs scripts/new-app.sh
 # with --local-package, and builds each generated app for iOS Simulator.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/still-setup-test.XXXXXX")"
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/free-setup-test.XXXXXX")"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
 echo "==> 1. Verifying deployment target < 17.0 is rejected"
