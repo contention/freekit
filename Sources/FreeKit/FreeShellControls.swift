@@ -266,8 +266,12 @@ extension UIView {
 }
 
 extension UICollectionViewListCell {
-    /// Reuses an existing custom subview of type `V` pinned to `contentView.layoutMarginsGuide`,
-    /// clearing any list content configuration and applying `FreeList.cellBackground()`.
+    /// Reuses an existing custom subview of type `V` inset with standard inset-grouped list cell
+    /// padding, clearing any list content configuration and applying `FreeList.cellBackground()`.
+    ///
+    /// Constraints are pinned directly to `contentView` rather than `contentView.layoutMarginsGuide`,
+    /// because UIKit resets a list cell's `contentView` layout margins when `contentConfiguration`
+    /// is `nil`.
     @MainActor
     func freeHostedView<V: UIView>(make: () -> V) -> V {
         contentConfiguration = nil
@@ -279,12 +283,15 @@ extension UICollectionViewListCell {
         let hosted = make()
         hosted.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(hosted)
-        let margins = contentView.layoutMarginsGuide
+
+        let defaults = UIListContentConfiguration.cell().directionalLayoutMargins
+        let horizontal = defaults.leading > 0 ? defaults.leading : FreeSpace.s5
+        let vertical = max(defaults.top, FreeSpace.s3)
         NSLayoutConstraint.activate([
-            hosted.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
-            hosted.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-            hosted.topAnchor.constraint(equalTo: margins.topAnchor),
-            hosted.bottomAnchor.constraint(equalTo: margins.bottomAnchor),
+            hosted.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: horizontal),
+            hosted.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -horizontal),
+            hosted.topAnchor.constraint(equalTo: contentView.topAnchor, constant: vertical),
+            hosted.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -vertical),
         ])
         return hosted
     }

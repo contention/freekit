@@ -102,12 +102,13 @@ final class CatalogueViewController: UIViewController, UICollectionViewDataSourc
                 stack.addArrangedSubview(summary)
                 stack.addArrangedSubview(button)
                 cell.contentView.addSubview(stack)
-                let margins = cell.contentView.layoutMarginsGuide
+                let defaults = UIListContentConfiguration.cell().directionalLayoutMargins
+                let horizontal = defaults.leading > 0 ? defaults.leading : FreeSpace.s5
                 NSLayoutConstraint.activate([
-                    stack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
-                    stack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-                    stack.topAnchor.constraint(equalTo: margins.topAnchor, constant: FreeSpace.s1),
-                    stack.bottomAnchor.constraint(equalTo: margins.bottomAnchor, constant: -FreeSpace.s1),
+                    stack.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: horizontal),
+                    stack.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -horizontal),
+                    stack.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: FreeSpace.s4),
+                    stack.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -FreeSpace.s4),
                 ])
                 return stack
             }()

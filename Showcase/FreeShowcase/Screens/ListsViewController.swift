@@ -109,12 +109,14 @@ final class ListsViewController: UIViewController, UICollectionViewDataSource, U
                 }, for: .valueChanged)
                 s.translatesAutoresizingMaskIntoConstraints = false
                 cell.contentView.addSubview(s)
-                let margins = cell.contentView.layoutMarginsGuide
+                let defaults = UIListContentConfiguration.cell().directionalLayoutMargins
+                let horizontal = defaults.leading > 0 ? defaults.leading : FreeSpace.s5
+                let vertical = max(defaults.top, FreeSpace.s3)
                 NSLayoutConstraint.activate([
-                    s.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
-                    s.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
-                    s.topAnchor.constraint(equalTo: margins.topAnchor),
-                    s.bottomAnchor.constraint(equalTo: margins.bottomAnchor),
+                    s.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: horizontal),
+                    s.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -horizontal),
+                    s.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: vertical),
+                    s.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -vertical),
                 ])
                 return s
             }()

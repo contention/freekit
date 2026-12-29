@@ -328,6 +328,60 @@ final class FreeKitTests: XCTestCase {
         XCTAssertNil(weakHost, "FreeGameHostViewController leaked after release")
     }
 
+    // MARK: - Hosted list cell padding
+
+    func testHostedListCellAppliesNonZeroInsetGroupedPadding() {
+        let cell = UICollectionViewListCell(frame: CGRect(x: 0, y: 0, width: 350, height: 80))
+        cell.contentView.directionalLayoutMargins = .zero
+
+        let hosted = cell.freeHostedView { UIView() }
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+
+        let frame = hosted.frame
+        XCTAssertGreaterThanOrEqual(frame.minX, FreeSpace.s4, "Leading padding must not collapse to zero")
+        XCTAssertGreaterThanOrEqual(cell.contentView.bounds.maxX - frame.maxX, FreeSpace.s4, "Trailing padding must not collapse to zero")
+        XCTAssertGreaterThanOrEqual(frame.minY, FreeSpace.s3, "Top padding must not collapse to zero")
+        XCTAssertGreaterThanOrEqual(cell.contentView.bounds.maxY - frame.maxY, FreeSpace.s3, "Bottom padding must not collapse to zero")
+    }
+
+    // MARK: - Splash logo centring
+
+    func testSplashCentresLogoEvenWhenAppNameIsShown() {
+        let logo = UIView()
+        NSLayoutConstraint.activate([
+            logo.widthAnchor.constraint(equalToConstant: 88),
+            logo.heightAnchor.constraint(equalToConstant: 88),
+        ])
+
+        final class StaticMode: FreeGameMode {
+            static let id = "static"
+            let title = "Static"
+            func makeGameView(context: FreeModeContext) -> UIView { UIView() }
+            func begin() {}
+        }
+
+        final class SplashGame: FreeGame {
+            let name = "FreeSample"
+            let about = "Test"
+            let modes: [any FreeGameMode] = [StaticMode()]
+            let splashLogo: UIView
+            init(logo: UIView) { self.splashLogo = logo }
+            func makeSplash() -> FreeSplash {
+                FreeSplash(logo: splashLogo, showsName: true, carriedView: splashLogo)
+            }
+        }
+
+        let host = FreeGameHostViewController(game: SplashGame(logo: logo), store: store)
+        host.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        let logoFrame = logo.convert(logo.bounds, to: host.view)
+        XCTAssertEqual(logoFrame.midX, host.view.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(logoFrame.midY, host.view.bounds.midY, accuracy: 0.5)
+    }
+
     // MARK: - Helpers
 
     private func relativeLuminance(_ color: UIColor) -> Double {

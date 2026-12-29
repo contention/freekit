@@ -303,12 +303,14 @@ final class FreeMenuViewController: UIViewController, UICollectionViewDataSource
         let about = menu.about ?? ""
         aboutRegistration = .init(elementKind: Self.aboutKind) { view, _, _ in
             view.configure(text: about, style: .subheadline, color: Free.label,
-                           insets: UIEdgeInsets(top: 20, left: 20, bottom: 8, right: 20))
+                           insets: UIEdgeInsets(top: FreeSpace.s3, left: FreeSpace.s5,
+                                                bottom: FreeSpace.s1, right: FreeSpace.s5))
         }
         let credits = menu.footer.joined(separator: "\n")
         creditsRegistration = .init(elementKind: Self.creditsKind) { view, _, _ in
             view.configure(text: credits, style: .footnote, color: Free.labelSecondary,
-                           insets: UIEdgeInsets(top: 12, left: 20, bottom: 24, right: 20))
+                           insets: UIEdgeInsets(top: FreeSpace.s3, left: FreeSpace.s5,
+                                                bottom: FreeSpace.s6, right: FreeSpace.s5))
         }
     }
 
@@ -463,7 +465,8 @@ final class FreeMenuChoiceAccessory: UIView {
         button.isHidden = !showsSettingsColumn
         addSubview(button)
 
-        // Each button a full 44pt target, laid out leading to trailing.
+        // Each button a full 44pt target, laid out leading to trailing. The 44pt box already
+        // gives generous breathing room around its ~20pt glyph, so no extra padding is added.
         let checkSize = checkmark.intrinsicContentSize
         let height = max(Self.buttonSide, checkSize.height)
         var x: CGFloat = 0
@@ -472,13 +475,11 @@ final class FreeMenuChoiceAccessory: UIView {
                                         width: Self.buttonSide, height: Self.buttonSide)
             x += Self.buttonSide
         }
-        if !actionButtons.isEmpty { x += FreeSpace.s1 }
         checkmark.frame = CGRect(x: x, y: (height - checkSize.height) / 2,
                                  width: checkSize.width, height: checkSize.height)
         x += checkSize.width
         if showsSettingsColumn {
-            x += FreeSpace.s1
-            // The gear sits at the centre of its target.
+            // The gear sits at the centre of its 44pt target.
             button.frame = CGRect(x: x, y: (height - Self.buttonSide) / 2,
                                   width: Self.buttonSide, height: Self.buttonSide)
             x += Self.buttonSide

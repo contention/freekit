@@ -60,7 +60,6 @@ private final class TraceCanvasView: UIView {
     private let stoneSize: CGFloat = 22
     private var history: [CGPoint] = []
     private var stones: [UIView] = []
-    private var hasPositioned = false
 
     var canUndo: Bool { !history.isEmpty }
 
@@ -87,8 +86,7 @@ private final class TraceCanvasView: UIView {
     }
 
     func ensureInitialPosition() {
-        guard !hasPositioned, bounds.width > 0, bounds.height > 0 else { return }
-        hasPositioned = true
+        guard history.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
         activePebble.center = defaultPoint()
     }
 
@@ -96,8 +94,17 @@ private final class TraceCanvasView: UIView {
         CGPoint(x: bounds.midX, y: bounds.height * 0.35)
     }
 
+    private func clampedPoint(_ point: CGPoint) -> CGPoint {
+        let inset = safeAreaInsets
+        let half = activeSize / 2 + FreeSpace.s4
+        return CGPoint(
+            x: min(max(point.x, inset.left + half), bounds.width - inset.right - half),
+            y: min(max(point.y, inset.top + half), bounds.height - inset.bottom - half)
+        )
+    }
+
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        let point = gesture.location(in: self)
+        let point = clampedPoint(gesture.location(in: self))
         let previous = activePebble.center
         history.append(previous)
 

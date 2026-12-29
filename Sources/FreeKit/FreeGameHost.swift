@@ -101,7 +101,8 @@ final class FreeGameHostViewController: UIViewController {
     private var isPlayingSplash = false
     private var splashTask: Task<Void, Never>?
     private var splashBackdrop: UIView?
-    private var splashContentStack: UIStackView?
+    private var splashContentView: UIView?
+    private var splashCarryOverlay: UIView?
     private var splashData: FreeSplash?
 
     init(game: any FreeGame, store: FreeSettingsStore) {
@@ -174,6 +175,8 @@ final class FreeGameHostViewController: UIViewController {
         if isMovingFromParent || isBeingDismissed {
             splashTask?.cancel()
             splashTask = nil
+            splashCarryOverlay?.removeFromSuperview()
+            splashCarryOverlay = nil
             hintView.stop(animated: false)
             currentMode?.end()
         }
@@ -317,45 +320,75 @@ final class FreeGameHostViewController: UIViewController {
         view.addSubview(backdrop)
         backdrop.pinToEdges(of: view)
 
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = FreeSpace.s4
-        stack.alpha = 0
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        backdrop.addSubview(stack)
+        let contentView = UIView()
+        contentView.backgroundColor = .clear
+        contentView.alpha = 0
+        backdrop.addSubview(contentView)
+        contentView.pinToEdges(of: backdrop)
+
+        var nameLabel: UILabel?
+        if splash.showsName {
+            let label = UILabel()
+            label.text = game.name
+            label.font = FreeFont.rounded(.largeTitle, weight: .semibold)
+            label.textColor = Free.label
+            label.textAlignment = .center
+            label.numberOfLines = 0
+            label.adjustsFontForContentSizeCategory = true
+            label.translatesAutoresizingMaskIntoConstraints = false
+            contentView.addSubview(label)
+            nameLabel = label
+        }
 
         if let logo = splash.logo {
             logo.translatesAutoresizingMaskIntoConstraints = false
-            stack.addArrangedSubview(logo)
-        }
+            contentView.addSubview(logo)
 
-        if splash.showsName {
-            let nameLabel = UILabel()
-            nameLabel.text = game.name
-            nameLabel.font = FreeFont.rounded(.largeTitle, weight: .semibold)
-            nameLabel.textColor = Free.label
-            nameLabel.textAlignment = .center
-            nameLabel.numberOfLines = 0
-            nameLabel.adjustsFontForContentSizeCategory = true
-            stack.addArrangedSubview(nameLabel)
-        }
+            // Keep the logo (and its carried element) at the exact screen centre rather than
+            // shifting it upward to counterbalance the app name beneath it.
+            let centerY = logo.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
+            centerY.priority = .defaultHigh
 
-        NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: backdrop.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: backdrop.centerYAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: backdrop.layoutMarginsGuide.leadingAnchor,
-                                           constant: FreeSpace.s4),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: backdrop.layoutMarginsGuide.trailingAnchor,
-                                            constant: -FreeSpace.s4),
-        ])
+            NSLayoutConstraint.activate([
+                logo.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+                centerY,
+                logo.topAnchor.constraint(greaterThanOrEqualTo: contentView.safeAreaLayoutGuide.topAnchor,
+                                          constant: FreeSpace.s4),
+                logo.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.layoutMarginsGuide.leadingAnchor,
+                                              constant: FreeSpace.s4),
+                logo.trailingAnchor.constraint(lessThanOrEqualTo: contentView.layoutMarginsGuide.trailingAnchor,
+                                               constant: -FreeSpace.s4),
+            ])
+
+            if let nameLabel {
+                NSLayoutConstraint.activate([
+                    nameLabel.topAnchor.constraint(equalTo: logo.bottomAnchor, constant: FreeSpace.s4),
+                    nameLabel.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+                    nameLabel.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.layoutMarginsGuide.leadingAnchor,
+                                                       constant: FreeSpace.s4),
+                    nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentView.layoutMarginsGuide.trailingAnchor,
+                                                        constant: -FreeSpace.s4),
+                    nameLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.safeAreaLayoutGuide.bottomAnchor,
+                                                      constant: -FreeSpace.s4),
+                ])
+            }
+        } else if let nameLabel {
+            NSLayoutConstraint.activate([
+                nameLabel.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+                nameLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+                nameLabel.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.layoutMarginsGuide.leadingAnchor,
+                                                   constant: FreeSpace.s4),
+                nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentView.layoutMarginsGuide.trailingAnchor,
+                                                    constant: -FreeSpace.s4),
+            ])
+        }
 
         self.splashBackdrop = backdrop
-        self.splashContentStack = stack
+        self.splashContentView = contentView
     }
 
     private func playSplash() {
-        guard let backdrop = splashBackdrop, let contentStack = splashContentStack else {
+        guard let backdrop = splashBackdrop, let contentView = splashContentView else {
             finishSplash()
             return
         }
@@ -366,10 +399,10 @@ final class FreeGameHostViewController: UIViewController {
             ? FreeSplashTiming.reduceMotionFade
             : FreeSplashTiming.fadeIn
 
-        splashTask = Task { @MainActor [weak self, weak contentStack] in
+        splashTask = Task { @MainActor [weak self, weak contentView] in
             await withCheckedContinuation { continuation in
                 UIView.animate(withDuration: fadeIn, delay: 0, options: [.curveEaseInOut], animations: {
-                    contentStack?.alpha = 1
+                    contentView?.alpha = 1
                 }, completion: { _ in
                     continuation.resume()
                 })
@@ -422,13 +455,42 @@ final class FreeGameHostViewController: UIViewController {
             && targetFrameInHost.height > 0
 
         if canCarry, let carriedView, let landing {
-            // Detach the carried element onto the host view so the rest of the splash can fade.
-            carriedView.removeFromSuperview()
-            carriedView.translatesAutoresizingMaskIntoConstraints = true
-            carriedView.frame = startFrameInHost
-            view.addSubview(carriedView)
+            // Host the carried view inside a constraint-free wrapper on a frame-based overlay so
+            // Auto Layout never fights the scale transform or self-sizing constraints from the splash.
+            let carryOverlay = UIView(frame: view.bounds)
+            let carryWrapper = UIView(frame: startFrameInHost)
 
-            landing.targetView?.alpha = 0
+            UIView.performWithoutAnimation {
+                carryOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                carryOverlay.isUserInteractionEnabled = false
+                carryOverlay.backgroundColor = .clear
+                view.addSubview(carryOverlay)
+
+                carryWrapper.isUserInteractionEnabled = false
+                carryWrapper.backgroundColor = .clear
+                carryOverlay.addSubview(carryWrapper)
+
+                carriedView.removeFromSuperview()
+                carriedView.translatesAutoresizingMaskIntoConstraints = false
+                carryWrapper.addSubview(carriedView)
+
+                let fallbackWidth = carriedView.widthAnchor.constraint(equalToConstant: startFrameInHost.width)
+                fallbackWidth.priority = .defaultHigh
+                let fallbackHeight = carriedView.heightAnchor.constraint(equalToConstant: startFrameInHost.height)
+                fallbackHeight.priority = .defaultHigh
+
+                NSLayoutConstraint.activate([
+                    carriedView.centerXAnchor.constraint(equalTo: carryWrapper.centerXAnchor),
+                    carriedView.centerYAnchor.constraint(equalTo: carryWrapper.centerYAnchor),
+                    fallbackWidth,
+                    fallbackHeight,
+                ])
+
+                landing.targetView?.alpha = 0
+                carryOverlay.layoutIfNeeded()
+            }
+            self.splashCarryOverlay = carryOverlay
+
             let scaleX = targetFrameInHost.width / startFrameInHost.width
             let scaleY = targetFrameInHost.height / startFrameInHost.height
 
@@ -437,15 +499,12 @@ final class FreeGameHostViewController: UIViewController {
             }
 
             UIView.animate(springDuration: FreeSplashTiming.carrySpring, bounce: 0, animations: {
-                carriedView.center = CGPoint(x: targetFrameInHost.midX, y: targetFrameInHost.midY)
-                carriedView.transform = CGAffineTransform(scaleX: scaleX, y: scaleY)
+                carryWrapper.center = CGPoint(x: targetFrameInHost.midX, y: targetFrameInHost.midY)
+                carryWrapper.transform = CGAffineTransform(scaleX: scaleX, y: scaleY)
             }, completion: { [weak self] _ in
                 guard let self else { return }
                 landing.targetView?.alpha = 1
                 landing.onArrival?(carriedView)
-                if carriedView.superview === self.view {
-                    carriedView.removeFromSuperview()
-                }
                 self.cleanUpAndFinishSplash()
             })
         } else {
@@ -462,9 +521,11 @@ final class FreeGameHostViewController: UIViewController {
     }
 
     private func cleanUpAndFinishSplash() {
+        splashCarryOverlay?.removeFromSuperview()
+        splashCarryOverlay = nil
         splashBackdrop?.removeFromSuperview()
         splashBackdrop = nil
-        splashContentStack = nil
+        splashContentView = nil
         splashData = nil
         finishSplash()
     }

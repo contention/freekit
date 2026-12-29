@@ -11,6 +11,10 @@ final class PlainMode: FreeGameMode {
     let title = "Bounce"
     let detail: String? = "Drag or tap the piece, with an optional on-screen menu button."
 
+    let howToPlay: [String] = [
+        "Drag the piece, tap it to change colour, or tap anywhere on the canvas to bounce it there.",
+    ]
+
     private var canvasView: PlainCanvasView?
 
     func makeGameView(context: FreeModeContext) -> UIView {
@@ -34,12 +38,17 @@ final class PlainMode: FreeGameMode {
 
 @MainActor
 private final class PlainCanvasView: UIView {
+    private static let palette: [UIColor] = [Free.coral, Free.sun, Free.mint, Free.ocean, Free.pieceStrong]
+
     let pebble = FreePebbleView(color: Free.coral)
+    private let menuButton: UIButton
     private let pebbleDiameter: CGFloat = 60
     private var colorIndex = 0
-    private var hasPositioned = false
+    private var hasUserMoved = false
 
     init(onOpenMenu: @escaping @MainActor () -> Void) {
+        menuButton = UIButton(configuration: Self.makeMenuButtonConfiguration())
+
         super.init(frame: .zero)
         backgroundColor = Free.canvas
 
@@ -50,15 +59,20 @@ private final class PlainCanvasView: UIView {
         addSubview(pebble)
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
         pebble.addGestureRecognizer(pan)
 
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handlePebbleTap))
+        tap.numberOfTouchesRequired = 1
         pebble.addGestureRecognizer(tap)
 
+        let canvasTap = UITapGestureRecognizer(target: self, action: #selector(handleCanvasTap(_:)))
+        canvasTap.numberOfTouchesRequired = 1
+        canvasTap.cancelsTouchesInView = false
+        canvasTap.require(toFail: tap)
+        addGestureRecognizer(canvasTap)
+
         // Optional on-screen menu button (helpful for younger kids alongside two-finger tap).
-        var menuConfig = UIButton.Configuration.freeSecondary("Menu")
-        menuConfig.buttonSize = .small
-        let menuButton = UIButton(configuration: menuConfig)
         menuButton.translatesAutoresizingMaskIntoConstraints = false
         menuButton.addAction(UIAction { _ in
             FreeHaptics.touch()
@@ -67,9 +81,37 @@ private final class PlainCanvasView: UIView {
         addSubview(menuButton)
 
         NSLayoutConstraint.activate([
-            menuButton.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: FreeSpace.s3),
-            menuButton.trailingAnchor.constraint(equalTo: layoutMarginsGuide.trailingAnchor),
+            menuButton.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: FreeSpace.s2),
+            menuButton.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -FreeSpace.s4),
+            menuButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
+    }
+
+    private static func makeMenuButtonConfiguration() -> UIButton.Configuration {
+        var config: UIButton.Configuration
+        if #available(iOS 26.0, *) {
+            config = .glass()
+            config.baseForegroundColor = Free.label
+        } else {
+            config = .filled()
+            config.baseBackgroundColor = Free.tintSoft
+            config.baseForegroundColor = Free.onTintSoft
+        }
+        config.title = "Menu"
+        config.cornerStyle = .capsule
+        config.buttonSize = .medium
+        config.contentInsets = NSDirectionalEdgeInsets(
+            top: FreeSpace.s2,
+            leading: FreeSpace.s4,
+            bottom: FreeSpace.s2,
+            trailing: FreeSpace.s4
+        )
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = FreeFont.rounded(.subheadline, weight: .semibold)
+            return outgoing
+        }
+        return config
     }
 
     @available(*, unavailable)
@@ -78,8 +120,7 @@ private final class PlainCanvasView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
-        if !hasPositioned {
-            hasPositioned = true
+        if !hasUserMoved {
             pebble.center = CGPoint(x: bounds.midX, y: bounds.midY)
         } else {
             pebble.center = clampedPoint(pebble.center)
@@ -87,6 +128,7 @@ private final class PlainCanvasView: UIView {
     }
 
     func resetToCenter(animated: Bool) {
+        hasUserMoved = false
         guard bounds.width > 0, bounds.height > 0 else { return }
         let target = CGPoint(x: bounds.midX, y: bounds.midY)
         if animated {
@@ -105,14 +147,31 @@ private final class PlainCanvasView: UIView {
         )
     }
 
-    @objc private func handleTap() {
-        colorIndex = (colorIndex + 1) % Free.playPalette.count
-        let nextColor = Free.playPalette[colorIndex]
+    @objc private func handlePebbleTap() {
+        colorIndex = (colorIndex + 1) % Self.palette.count
+        let nextColor = Self.palette[colorIndex]
         FreeHaptics.pop()
-        pebble.transform = CGAffineTransform(scaleX: 1.18, y: 1.18)
+        if UIAccessibility.isReduceMotionEnabled {
+            FreeMotion.animate {
+                self.pebble.backgroundColor = nextColor
+            }
+        } else {
+            pebble.transform = CGAffineTransform(scaleX: 1.18, y: 1.18)
+            FreeMotion.pop {
+                self.pebble.backgroundColor = nextColor
+                self.pebble.transform = .identity
+            }
+        }
+    }
+
+    @objc private func handleCanvasTap(_ gesture: UITapGestureRecognizer) {
+        let point = gesture.location(in: self)
+        guard !menuButton.frame.insetBy(dx: -8, dy: -8).contains(point) else { return }
+        hasUserMoved = true
+        let target = clampedPoint(point)
+        FreeHaptics.touch()
         FreeMotion.pop {
-            self.pebble.backgroundColor = nextColor
-            self.pebble.transform = .identity
+            self.pebble.center = target
         }
     }
 
@@ -121,6 +180,7 @@ private final class PlainCanvasView: UIView {
 
         switch gesture.state {
         case .began:
+            hasUserMoved = true
             FreeHaptics.prepare()
             setLifted(true)
         case .changed:
