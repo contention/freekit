@@ -256,6 +256,28 @@ final class FreeKitTests: XCTestCase {
         XCTAssertEqual(custom.formattedSliderValue(0.75), "75%")
     }
 
+    func testChoiceOptionLabelAdaptsToTraitsWhilePreservingStoredValue() {
+        let color = FreeSetting.choice(
+            "Ball colour",
+            key: "color",
+            options: ["Mix", "Midnight"],
+            default: "Mix",
+            optionLabel: { option, traits in
+                option == "Midnight" && traits.userInterfaceStyle == .dark ? "Cloud" : option
+            }
+        )
+
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        XCTAssertEqual(color.formattedChoiceOption("Mix", traits: light), "Mix")
+        XCTAssertEqual(color.formattedChoiceOption("Midnight", traits: light), "Midnight")
+        XCTAssertEqual(color.formattedChoiceOption("Midnight", traits: dark), "Cloud")
+
+        let reader = FreeSettingsReader(modeID: "test", settings: [color], store: store)
+        store.setString("Midnight", key: "color", modeID: "test")
+        XCTAssertEqual(reader.string("color"), "Midnight")
+    }
+
     // MARK: - Host lifecycle, mode switching, context hooks and memory cleanup
 
     func testHostRestoresMigratedModeSupportsContextHooksAndDeallocates() {

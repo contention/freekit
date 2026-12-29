@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 // MARK: - Declarative mode settings
 
@@ -9,7 +9,8 @@ import Foundation
 public struct FreeSetting: Sendable {
     enum Kind: Sendable {
         case toggle(defaultValue: Bool)
-        case choice(options: [String], defaultValue: String)
+        case choice(options: [String], defaultValue: String,
+                    optionLabel: (@Sendable (String, UITraitCollection) -> String)?)
         case stepper(range: ClosedRange<Int>, step: Int, defaultValue: Int)
         case slider(range: ClosedRange<Double>, step: Double?, defaultValue: Double,
                     valueLabel: (@Sendable (Double) -> String)?)
@@ -30,10 +31,16 @@ public struct FreeSetting: Sendable {
         FreeSetting(key: key, title: title, kind: .toggle(defaultValue: defaultValue))
     }
 
-    /// One selection from a fixed list of titled options.
+    /// One selection from a fixed list of options.
+    ///
+    /// Pass `optionLabel` to customise how each option is titled for the current traits
+    /// (for example, adapting a colour name between light and dark mode) while keeping
+    /// the stored option value stable.
     public static func choice(_ title: String, key: String, options: [String],
-                              default defaultValue: String) -> FreeSetting {
-        FreeSetting(key: key, title: title, kind: .choice(options: options, defaultValue: defaultValue))
+                              default defaultValue: String,
+                              optionLabel: (@Sendable (String, UITraitCollection) -> String)? = nil) -> FreeSetting {
+        FreeSetting(key: key, title: title,
+                    kind: .choice(options: options, defaultValue: defaultValue, optionLabel: optionLabel))
     }
 
     /// A whole-number stepper within `range`.
@@ -52,6 +59,11 @@ public struct FreeSetting: Sendable {
         let clamped = min(max(defaultValue, range.lowerBound), range.upperBound)
         return FreeSetting(key: key, title: title,
                            kind: .slider(range: range, step: step, defaultValue: clamped, valueLabel: valueLabel))
+    }
+
+    func formattedChoiceOption(_ option: String, traits: UITraitCollection) -> String {
+        guard case .choice(_, _, let optionLabel) = kind, let optionLabel else { return option }
+        return optionLabel(option, traits)
     }
 
     func formattedSliderValue(_ value: Double) -> String {
@@ -145,7 +157,7 @@ final class FreeSettingsStore {
 
     func string(for setting: FreeSetting, modeID: String) -> String {
         let key = Self.storageKey(modeID: modeID, settingKey: setting.key)
-        if case .choice(let options, let defaultValue) = setting.kind {
+        if case .choice(let options, let defaultValue, _) = setting.kind {
             if let stored = defaults.string(forKey: key), options.contains(stored) {
                 return stored
             }

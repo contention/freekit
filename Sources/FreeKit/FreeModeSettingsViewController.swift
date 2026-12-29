@@ -61,7 +61,7 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
                 groupedSimpleRows.append(.toggle(setting))
             case .stepper:
                 groupedSimpleRows.append(.stepper(setting))
-            case .choice(let options, _):
+            case .choice(let options, _, _):
                 flushSimpleRows()
                 result.append(SectionModel(header: setting.title,
                                            rows: options.map { .choiceOption(setting: setting, option: $0) }))
@@ -100,6 +100,9 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (vc: FreeModeSettingsViewController, _) in
             vc.reconfigureSliderValueRows()
         }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (vc: FreeModeSettingsViewController, _) in
+            vc.reconfigureChoiceRows()
+        }
     }
 
     private func reconfigureSliderValueRows() {
@@ -107,6 +110,20 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
         for (sectionIndex, section) in sections.enumerated() {
             for (rowIndex, row) in section.rows.enumerated() {
                 if case .sliderValue = row {
+                    paths.append(IndexPath(item: rowIndex, section: sectionIndex))
+                }
+            }
+        }
+        if !paths.isEmpty {
+            collectionView.reconfigureItems(at: paths)
+        }
+    }
+
+    private func reconfigureChoiceRows() {
+        var paths: [IndexPath] = []
+        for (sectionIndex, section) in sections.enumerated() {
+            for (rowIndex, row) in section.rows.enumerated() {
+                if case .choiceOption = row {
                     paths.append(IndexPath(item: rowIndex, section: sectionIndex))
                 }
             }
@@ -146,7 +163,7 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
             let (setting, option) = pair
             let selected = self.store.string(for: setting, modeID: self.modeID) == option
             var content = UIListContentConfiguration.cell()
-            content.text = option
+            content.text = setting.formattedChoiceOption(option, traits: self.traitCollection)
             content.textProperties.font = .preferredFont(forTextStyle: .body)
             content.textProperties.color = Free.label
             content.textProperties.numberOfLines = 0

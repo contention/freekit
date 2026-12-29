@@ -10,7 +10,7 @@ struct SetupOptions {
     var skipBuild = false
     var localPackagePath: String?
     var branch: String?
-    var version = "0.6.1"
+    var version = "0.7.0"
     var repoRoot: String = ""
 
     static func parse(_ arguments: [String]) throws -> SetupOptions {
@@ -70,7 +70,7 @@ struct SetupOptions {
           --files-only              Skip adding the FreeKit package dependency (for migrating existing apps).
           --local-package <path>    Reference FreeKit as a local Swift package at <path>.
           --branch <name>           Reference remote FreeKit at branch <name> instead of Up to Next Major.
-          --version <semver>        Minimum FreeKit version for Up to Next Major (default: 0.6.1).
+          --version <semver>        Minimum FreeKit version for Up to Next Major (default: 0.7.0).
           --repo-root <path>        Path to the FreeKit repository root containing templates/.
           --skip-build              Skip the verification xcodebuild step.
           -h, --help                Show this help.
