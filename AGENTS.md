@@ -1,130 +1,148 @@
-# StillKit: instructions for agents
+# FreeKit: instructions for agents
 
-StillKit is the shared visual identity for the Still series: small, calm, free iOS apps and toys with no ads, no tracking and no accounts. It is a thin layer over UIKit. Apple's controls, layouts and behaviours stay; StillKit supplies colour roles, fonts, one-time appearance setup, button presets, list styling, motion, haptics, and for games and toys the series menu, shake to undo and the hint pebble.
+FreeKit is the shared visual identity and game shell for a series of **100% free iOS games and apps for kids and families** — zero ads, zero purchase cost, zero in-app purchases, zero subscriptions, zero accounts, zero tracking, and zero dark patterns. It is a thin layer over UIKit. For games, `FreeGameHost` owns the shell (window setup, cold-launch splash and carry-over animation, mode switching, series menu, declarative settings screens, persistence, two-finger tap, shake to undo, hints, VoiceOver and shared series copy). Apps write their splash and their game modes.
 
-Two jobs come here. Most often you will be **adopting StillKit in an existing app** (the playbook below). Sometimes you will be **changing StillKit itself** (last section).
+Three jobs come here: **starting a new app**, **adopting or migrating to FreeKit in an existing app**, or **changing FreeKit itself**.
 
-Read `docs/brand.md` (the rules) and `docs/uikit.md` (how the layering works) before either job. If you are working in an app repo and cannot see those files, read them from https://github.com/contention/StillKit.
+Read `docs/brand.md` (the rules) and `docs/uikit.md` (how the layering and `FreeGameHost` work) before any job. If you are working in an app repo and cannot see those files, read them from https://github.com/contention/FreeKit.
 
 ---
 
 ## The rules, short form
 
-These are what every app must end up following. Copy them into the app's `CLAUDE.md` in pass 0.
+These are what every FreeKit app must follow. `scripts/new-app.sh` copies them into the app's `CLAUDE.md`.
 
-- **Colours: `Still.*` roles only.** No hex, no `UIColor(red:…)`, no `.white` or `.black`, no UIKit system colours (`.systemBackground`, `.label`, `.systemBlue`…). Never use `StillPalette` in a view.
-- **The window tint is the only accent.** Do not set `tintColor` on individual views unless restoring the inherited value.
-- **Type:** display text and numbers in `StillFont.rounded(_:)` / `StillFont.numeral()`; everything else `UIFont.preferredFont(forTextStyle:)`. No fixed sizes. `adjustsFontForContentSizeCategory = true` on every label.
-- **Buttons:** `.stillPrimary`, `.stillSecondary`, `.stillPlain`. Capsules. One primary per screen.
-- **Shape:** `stillCorners(_:)` with `StillRadius` values (continuous corners). No borders or shadows to separate surfaces; use the step between `groupedBackground` and `groupedSurface`.
-- **Motion:** `StillMotion.animate`. No bounce, no flashing.
-- **Haptics:** `StillHaptics.touch()` for contact, `.snap()` for a dragged piece finding its place, `.tick()` for control detents. Never heavy or rigid.
+- **Free forever, zero dark patterns:** never add ads, in-app purchases, subscriptions, paywalls, energy/wait timers, rating prompts, notification nags, accounts, tracking/analytics, or external links kids can accidentally tap out of play.
+- **Core palette at the heart of every game:** build games around the five FreeKit colours — `Free.coral` (`#EF476F`), `Free.sun` (`#FFD166`), `Free.mint` (`#06D6A0`), `Free.ocean` (`#118AB2`), `Free.midnight` (`#073B4C`) (`Free.playPalette`) — on `Free.canvas`.
+- **UI chrome uses `Free.*` semantic roles:** no raw hex, no `.white`/`.black`, no UIKit system colours (`.systemBackground`, `.label`, `.systemBlue`...) in menus, settings or app chrome. Keep UI text pairs at WCAG AA contrast (4.5:1 text, 3:1 large/placeholder).
+- **The window tint is the UI accent:** set once via `FreeAppearance.apply(to: window)`.
+- **Type:** display text, titles, scores and timers in `FreeFont.rounded(_:)` / `FreeFont.numeral()`; reading text in `UIFont.preferredFont(forTextStyle:)`. `adjustsFontForContentSizeCategory = true` on every label.
+- **Buttons:** in UI chrome use `.freePrimary`, `.freeSecondary`, `.freePlain` (capsules). On a game stage, buttons and controls may use capsule or rounded shapes that suit gameplay.
+- **Shape:** `freeCorners(_:)` with `FreeRadius` values (continuous corners). Separate UI surfaces using the step between `groupedBackground` and `groupedSurface`.
+- **Motion:** `FreeMotion.animate` (smooth, optional `bounce:`) and `FreeMotion.pop` (playful bounce). Always honour Reduce Motion.
+- **Haptics & sound:** `FreeHaptics` (`.touch()`, `.snap()`, `.pop()`, `.tick()`, `.celebrate()`, `.warning()`). Sound effects and music are welcome — use `AVAudioSession` `.ambient` so the Ring/Silent switch mutes them, and offer a sound toggle in mode settings.
 - **iOS 26:** no custom backgrounds or tints on navigation bars, tab bars or toolbars. Liquid Glass picks up the ground.
-- **Actions:** a screen's actions go in the system navigation bar or toolbar, not custom floating buttons. Use a word, not a symbol, when the symbol would mislead.
-- **Game modes show the game and nothing else.** Each mode of a full-screen game or toy has no buttons, bars, labels, settings controls or floating glass: only its game elements. Everything else is in the series menu, `StillMenu`, opened by a two-finger tap (`addStillTap(fingers: 2)`). Modes are switched by choosing their row; the current mode's actions are symbol buttons on its row (`.choice(…, actions:)`, with the series' symbols in `docs/brand.md`), and a mode's settings open from the settings button on its row (`.choice(…, settings:)`). Undo is a device shake (`addStillUndo(action:)`), never a button. Both the selected game mode and each mode's settings persist between app launches: saved in `UserDefaults` on the device as they change, restored when the app opens again, never synced or sent anywhere. When a game begins, `StillHintView.playGameHint(canUndo:)` teaches the tap, and the shake if the mode supports undo. VoiceOver gets the same things as custom actions and the magic tap.
+- **Game shell:** games launch with `FreeGameHost.launch(MyGame(), in: windowScene)`. Write the app's `FreeGame`, `FreeSplash` and `FreeGameMode`s. Never rebuild the series menu, settings screens, two-finger tap, shake-to-undo handler, hint view or mode-persistence store by hand.
+- **Game stages belong to the game:** `makeGameView(context:)` returns a full-screen `UIView`. Gameplay controls (`UIButton`), HUDs, scores, timers, visual effects, celebrations, and locking light/dark appearance (`overrideUserInterfaceStyle`) on the game stage are all allowed when the game needs them. Use `context.openMenu()` / `context.undo()` if you want visible on-screen buttons for younger players. Never embed `UINavigationBar` or `UITabBar` inside a mode view (debug builds assert this).
+- **Settings are declarative:** modes list `[FreeSetting]` (`.toggle`, `.choice`, `.stepper`, `.slider`) and read values from `context.settings`. No custom settings view controllers.
+- **Splash:** supply logo and optional carried view in `FreeSplash`, and return a `FreeSplashLanding` per mode. FreeKit owns layout, timing, animation, Reduce Motion fallback and VoiceOver focus.
 - **Leave alone:** alerts, action sheets, menus, share sheet, keyboards, system sheet chrome, and Apple's red for destructive actions.
-- **Follow the system appearance.** Never set `overrideUserInterfaceStyle`.
 
 ---
 
-## Adopting StillKit in an existing app
+## Starting a new app
 
-Work in passes. **After each pass: build, summarise the diff, list anything you were unsure of, and stop for the person to review on a device before starting the next.** Never combine passes. Never change layout, behaviour, copy or game logic unless the pass says so.
+1. Create a fresh iOS App project (iOS 17.0+ deployment target).
+2. Run the setup tool from FreeKit (works from any terminal or VS Code / SweetPad without opening Xcode):
+
+   ```bash
+   scripts/new-app.sh /path/to/MyGame/MyGame.xcodeproj
+   ```
+
+   This verifies the iOS 17+ target, links FreeKit via Swift Package Manager, copies the starter files from `templates/game/` (game definition, splash, starter modes, one-line `SceneDelegate`, `AccentColor`, `LaunchBackground` on `Free.canvas`, `Info.plist`, `CLAUDE.md`), removes untouched Xcode template `ViewController.swift` and `Main.storyboard`, and verifies the simulator build.
+3. Build the app's splash (`<App>Splash.swift`) and game modes (`Modes/*.swift`). Do not rebuild shell code, settings screens, menu code, or `UserDefaults` code for modes/settings.
+4. Build for `generic/platform=iOS Simulator` and verify the "Done when" checklist below on a device.
+
+---
+
+## Adopting or migrating to FreeKit in an existing app
+
+Work in passes. **After each pass: build, summarise the diff, list anything you were unsure of, and stop for the person to review on a device before starting the next.** Never combine passes.
+
+> **Migrating an existing StillKit app?** Replace `import StillKit` with `import FreeKit`, rename `Still*` symbols to `Free*`, update `AccentColor` (`#0C6E8F` / `#4AC4E8`) and `LaunchBackground` (`#F5F9FA` / `#073B4C`), adopt the core five-colour palette (`Free.coral`, `Free.sun`, `Free.mint`, `Free.ocean`, `Free.midnight`) in game modes, and update `CLAUDE.md`. Saved `StillKit.*` `UserDefaults` keys migrate to `FreeKit.*` automatically on first launch.
 
 ### Pass 0: set up
 
 1. Check the app's deployment target is iOS 17 or later. If not, stop and ask.
-2. Confirm the StillKit package is added to the app target (File → Add Package Dependencies, `https://github.com/contention/StillKit`, Up to Next Major). If it is not, add it yourself: either ask the person to do it in Xcode, or edit the `.xcodeproj` directly (an `XCRemoteSwiftPackageReference` with `upToNextMajorVersion`, an `XCSwiftPackageProductDependency` for `StillKit`, and the product in the app target's `packageProductDependencies` and Frameworks build phase), then resolve packages and build to confirm.
-3. Copy `templates/app-CLAUDE.md` from this package into the app's `CLAUDE.md` (append if one exists).
+2. Confirm the FreeKit package is added to the app target (`https://github.com/contention/FreeKit`, Up to Next Major). For a fresh setup, run `scripts/new-app.sh /path/to/App.xcodeproj`. If FreeKit is already added, run `scripts/new-app.sh --files-only --skip-build /path/to/App.xcodeproj` when ready to adopt the host.
+3. Copy `templates/app-CLAUDE.md` into the app's `CLAUDE.md` (append or replace old StillKit section if one exists).
 4. Build. Stop.
 
-### Pass 1: wire up
+### Pass 1: wire up (or adopt `FreeGameHost` for games)
 
-1. In the scene delegate (or wherever the window is created), call `StillAppearance.apply(to: window)` before `makeKeyAndVisible()`.
-2. Set the asset catalog's **AccentColor**: Any appearance #4B6E68, Dark appearance #99B59D.
-3. Remove any existing global appearance code (`UINavigationBar.appearance()`, `UITabBar.appearance()`, window tint) that now conflicts. List what you removed.
-4. Build. Stop.
+- **For non-game apps:** call `FreeAppearance.apply(to: window)` in the scene delegate before `makeKeyAndVisible()`, set **AccentColor** (`#0C6E8F` Any, `#4AC4E8` Dark), and remove conflicting global appearance code.
+- **For games:** launch via `FreeGameHost.launch(MyGame(), in: windowScene)`, which handles `FreeAppearance.apply(to:)` automatically, and set **AccentColor** (`#0C6E8F` Any, `#4AC4E8` Dark) and **LaunchBackground** (`#F5F9FA` Any, `#073B4C` Dark).
+- Build. Stop.
 
 ### Pass 2: grounds, text and colours
 
-1. Inventory first. Run:
+1. Inventory existing colours in UI chrome and game modes:
 
    ```
-   grep -rnE 'UIColor\(|Color\(|\.system(Background|GroupedBackground|Blue|Green|Red|Orange|Gray[0-9]?|Fill)|secondarySystem|tertiarySystem|\.(label|secondaryLabel|tertiaryLabel|placeholderText|separator|white|black)\b|#colorLiteral|named:' --include='*.swift' . | grep -v 'Still\.'
+   grep -rnE 'UIColor\(|Color\(|\.system(Background|GroupedBackground|Blue|Green|Red|Orange|Gray[0-9]?|Fill)|secondarySystem|tertiarySystem|\.(label|secondaryLabel|tertiaryLabel|placeholderText|separator|white|black)\b|#colorLiteral|named:' --include='*.swift' . | grep -v 'Free\.'
    ```
 
-   (The final filter drops lines that already use Still roles.)
-
-   Also list colours set in storyboards and XIBs.
-2. Present a table: file, line, current value, proposed role. Use the mapping below. **Wait for approval before changing anything.** Where the mapping says "ask", ask.
-3. Apply the approved mapping. Make sure every plain screen sets `view.backgroundColor = Still.background` and every settings-style list uses `Still.groupedBackground`.
+2. Present a table: file, line, current value, proposed role. Use the mapping below for UI chrome and propose how game elements map onto the core 5-colour palette (`Free.coral`, `Free.sun`, `Free.mint`, `Free.ocean`, `Free.midnight`) and `Free.canvas`. **Wait for approval before changing anything.**
+3. Apply the approved mapping.
 4. Build. Stop.
 
-| Found | Replace with |
+| Found (UI chrome) | Replace with |
 | --- | --- |
-| `.systemBackground` | `Still.background` |
-| `.secondarySystemBackground` | `Still.backgroundSecondary` |
-| `.tertiarySystemBackground` | `Still.backgroundTertiary` |
-| `.systemGroupedBackground` | `Still.groupedBackground` |
-| `.secondarySystemGroupedBackground` | `Still.groupedSurface` |
-| `.label` | `Still.label` |
-| `.secondaryLabel` | `Still.labelSecondary` |
-| `.tertiaryLabel`, `.quaternaryLabel`, `.placeholderText` | `Still.labelTertiary` |
-| `.separator`, `.opaqueSeparator` | `Still.separator` |
-| `.systemFill` family, grey tracks | `Still.fill` |
-| `.systemBlue`, custom accent, `.tintColor` | delete and inherit, or `Still.tint` |
+| `.systemBackground` | `Free.background` |
+| `.secondarySystemBackground` | `Free.backgroundSecondary` |
+| `.tertiarySystemBackground` | `Free.backgroundTertiary` |
+| `.systemGroupedBackground` | `Free.groupedBackground` |
+| `.secondarySystemGroupedBackground` | `Free.groupedSurface` |
+| `.label` | `Free.label` |
+| `.secondaryLabel` | `Free.labelSecondary` |
+| `.tertiaryLabel`, `.quaternaryLabel`, `.placeholderText` | `Free.labelTertiary` |
+| `.separator`, `.opaqueSeparator` | `Free.separator` |
+| `.systemFill` family, grey tracks | `Free.fill` |
+| `.systemBlue`, custom accent, `.tintColor` | delete and inherit, or `Free.tint` |
 | `.systemRed` on a destructive action | keep (`role: .destructive` where possible) |
-| `.white`, `.black`, `.systemGray*`, hex, other system colours | ask |
-| Colours on a game or toy screen | `Still.canvas`, `pieceStrong`, `pieceMid`, `pieceAmbient`: ask which |
+| Game pieces / tiles / highlights | `Free.canvas`, `Free.coral`, `Free.sun`, `Free.mint`, `Free.ocean`, `Free.midnight`, `Free.playPalette`, `Free.pieceStrong/Mid/Ambient` |
 
-SwiftUI views inside the app: wrap roles as `Color(uiColor: Still.tint)`.
+SwiftUI views inside the app: wrap roles as `Color(uiColor: Free.tint)`.
 
 ### Pass 3: type
 
 1. Inventory `UIFont.systemFont(ofSize:`, `UIFont(name:`, `.boldSystemFont`, `Font.system(size:` and labels without `adjustsFontForContentSizeCategory`.
-2. Propose the nearest text style for each (17 → `.body`, 15 → `.subheadline`, 13 → `.footnote`…). Titles, level names, counters and timers go rounded. Wait for approval.
-3. Apply, set `adjustsFontForContentSizeCategory = true`, and check nothing truncates at the largest accessibility size (fix with `numberOfLines = 0` or stack-axis changes, and list them).
+2. Propose nearest text styles (display/titles/scores/timers in `FreeFont.rounded(_:)` or `FreeFont.numeral()`). Wait for approval.
+3. Apply, set `adjustsFontForContentSizeCategory = true`, and check nothing truncates at the largest accessibility size.
 4. Build. Stop.
 
-### Pass 4: controls and lists
+### Pass 4: controls, lists, shape, motion and haptics
 
-1. Buttons: move to `.stillPrimary` / `.stillSecondary` / `.stillPlain`. If a screen has more than one primary, ask which stays primary.
-2. Lists: `UICollectionView` lists use `StillList.insetGrouped()` and `StillList.cellBackground()`. Leave `UITableView`s structurally as they are; set their background, cell background and separator colours from roles. Do not convert table views to collection views unless asked.
+1. UI chrome buttons: move to `.freePrimary` / `.freeSecondary` / `.freePlain`.
+2. Lists: `UICollectionView` lists use `FreeList.insetGrouped()` and `FreeList.cellBackground()`.
 3. Remove custom bar backgrounds, bar button tints and blur views added to bars.
+4. Corners: `layer.cornerRadius` -> `freeCorners(_:)` with `FreeRadius`.
+5. Motion & haptics: move UI transitions to `FreeMotion.animate` / `FreeMotion.pop` (so Reduce Motion works automatically), and use `FreeHaptics` (`.touch()`, `.snap()`, `.pop()`, `.tick()`, `.celebrate()`, `.warning()`).
+6. Build. Stop.
+
+### Pass 5: adopt `FreeGameHost` and series signatures
+
+1. **Inventory first.** List every mode, its settings, legacy `UserDefaults` keys, menu/gesture code, splash/launch behaviour, and any on-screen HUD buttons that should call `context.openMenu()` or `context.undo()`. Wait for approval before changing storage or layout.
+2. Move each mode into a `FreeGameMode`, convert settings to `[FreeSetting]`, write `FreeGame`, `FreeSplash`, and `migrateStorage(using:)` for any non-StillKit legacy keys.
+3. Launch with `FreeGameHost.launch(MyGame(), in: windowScene)` and delete redundant hand-built menu/settings/gesture/persistence code.
 4. Build. Stop.
-
-### Pass 5: shape, motion, haptics
-
-1. `layer.cornerRadius` → `stillCorners(_:)` with the nearest `StillRadius` value; capsules for anything button-like.
-2. Remove borders and shadows used to separate surfaces. Keep `shadow-lift` only on things being dragged (see `docs/uikit.md`).
-3. `UIView.animate(withDuration:)` used for UI transitions → `StillMotion.animate`. Leave game physics and frame-driven animation alone; list them.
-4. Haptics → `StillHaptics.touch()` for contact, `.snap()` for a dragged piece snapping into place, `.tick()` for control detents. Call `StillHaptics.prepare()` when a drag begins. Remove `.heavy`, `.rigid` and repeated notification haptics.
-5. Build. Stop.
-
-### Pass 6: series signatures
-
-1. Check the app icon follows the template in `docs/brand.md` (Night ground, one Mist glyph, at most one Sage or Moss accent). Report; do not draw icons.
-2. Games and toys: list every mode, and everything each mode shows besides its game elements (buttons, bars, toolbars, labels, settings controls, floating glass, existing menus or gestures for them). For each, propose where it goes: mode switching into `StillMenu`, the mode's actions onto its row with `.choice(…, actions:)`, its settings behind `.choice(…, settings:)`, undo onto `addStillUndo(action:)`. **Wait for approval**, since this changes layout and behaviour. Then apply it, add the two-finger tap, persist both the selected game mode and each mode's settings in `UserDefaults` (report what the app saves today and where, and ask before changing any existing storage), call `StillHintView.playGameHint(canUndo:)` when a game begins, and add the VoiceOver custom actions and magic tap (`docs/uikit.md`, step 6).
-3. Build. Stop.
 
 ### Done when
 
-- [ ] The pass 2 and pass 3 inventory commands return nothing except approved exceptions (list them).
-- [ ] Every screen checked in light and dark mode.
-- [ ] Largest accessibility text size: nothing truncated or overlapping.
-- [ ] Reduce Motion on: no movement beyond crossfades; ambient loops stopped.
-- [ ] VoiceOver: every game piece and custom control has a label; the game's view offers "Open menu" (and "Undo" where the mode supports it) and opens the menu on the magic tap.
-- [ ] Every game mode shows only its game elements; the two-finger tap opens the menu, shake undoes where supported (and the current mode's row offers undo when Shake to Undo is off), the hint plays when a game begins, and after quitting and relaunching, the app opens in the game mode that was selected, and every mode's settings are as they were left.
-- [ ] No `overrideUserInterfaceStyle`, no bar backgrounds on iOS 26.
+- [ ] Zero ads, IAPs, subscriptions, paywalls, tracking, accounts, rating prompts or notification nags.
+- [ ] Core five-colour palette (`#EF476F`, `#FFD166`, `#06D6A0`, `#118AB2`, `#073B4C`) is at the heart of the game; UI chrome uses `Free.*` semantic roles.
+- [ ] Every screen checked in light and dark mode (and any intentionally locked game stage verified).
+- [ ] Largest accessibility text size: nothing truncated or overlapping in UI chrome or HUDs.
+- [ ] Reduce Motion on: `FreeMotion` crossfades without movement; splash crossfades without movement.
+- [ ] VoiceOver: splash announces app name then focuses the game; interactive game pieces and controls have labels; host's "Open menu", "Undo" (where supported) and magic tap work.
+- [ ] Debug auditor passes with zero violations (`UINavigationBar` / `UITabBar` not embedded in modes); cold-launch splash carries over and does not replay on return from background; two-finger tap (and any optional on-screen menu button) opens the menu; selected mode and settings survive quitting, relaunching and updating from an older build.
+- [ ] No custom bar backgrounds on iOS 26.
 
 Report the checklist with each item ticked or explained.
 
 ---
 
-## Changing StillKit itself
+## Changing FreeKit itself
 
-- Keep every public API source-compatible within a major version. Adding is fine; renaming or removing is a major version.
-- A change to a colour value must keep the contrast pairs in `docs/brand.md` at 4.5:1 for text (3:1 for `labelTertiary`, large text and non-text marks) in both modes. Check and state the ratios.
-- Update `docs/` in the same commit as the code.
-- Build for an iOS Simulator destination (`xcodebuild -scheme StillKit -destination 'generic/platform=iOS Simulator' build`). `swift build` on macOS will fail because the target imports UIKit.
-- Suggest the version bump (patch for fixes, minor for additions, major for breaking changes; before 1.0, breaking changes bump the minor). Once the person agrees, write it to `VERSION`. A push to main that changes `VERSION` builds, tags and releases it (`.github/workflows/release.yml`). Never create tags or releases by hand.
+- Keep every public API source-compatible within a major version (before 1.0, breaking changes bump the minor version).
+- Shell plumbing (`FreeMenu`, `FreeTapGesture`, `FreeHintView`, `FreeShakeToUndo`) stays internal so games get one consistent shell from `FreeGameHost`.
+- Any change to a UI colour value must keep all contrast pairs in `docs/brand.md` at 4.5:1 for text (3:1 for `labelTertiary`, large text and non-text marks) in both modes. Verify via `FreeKitTests` and `Showcase/FreeShowcase.xcodeproj`.
+- Keep `Showcase/FreeShowcase.xcodeproj`, `templates/game/`, `Tools/free-setup/` and `scripts/new-app.sh` in sync with any public API change. The sample game in `Showcase` compiles the files in `templates/game/Game/` directly.
+- Update `docs/` and `templates/app-CLAUDE.md` in the same branch as the code.
+- Verify all targets before opening a PR:
+  - `xcodebuild -scheme FreeKit -destination 'generic/platform=iOS Simulator' build`
+  - `xcodebuild -scheme FreeKit -destination 'platform=iOS Simulator,name=...' test` (or `build-for-testing` if no simulator runtime is installed locally)
+  - `xcodebuild -project Showcase/FreeShowcase.xcodeproj -scheme FreeShowcase -destination 'generic/platform=iOS Simulator' build`
+  - `bash scripts/test-setup.sh`
+- `swift build` on macOS will fail for the root FreeKit package because it imports UIKit; use `xcodebuild`. (`Tools/free-setup` is its own macOS Swift package.)
+- Suggest the version bump (patch for fixes, minor for additions, major for breaking changes; before 1.0, breaking changes bump the minor). Once the person agrees, write it to `VERSION`. A push to `main` that changes `VERSION` builds, tags and releases it (`.github/workflows/release.yml`). Never create tags or releases by hand.

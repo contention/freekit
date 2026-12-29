@@ -1,0 +1,360 @@
+import XCTest
+import UIKit
+@testable import FreeKit
+
+@MainActor
+final class FreeKitTests: XCTestCase {
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+    private var store: FreeSettingsStore!
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "FreeKitTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        store = FreeSettingsStore(defaults: defaults)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults = nil
+        store = nil
+        super.tearDown()
+    }
+
+    // MARK: - Series copy
+
+    func testSeriesCopyKeysResolveWithoutPlaceholders() {
+        let keys = [
+            "series.section.title",
+            "series.promise",
+            "series.privacy",
+            "series.moreApps",
+            "series.gesture.menu",
+            "series.gesture.undoShake",
+            "series.gesture.undoMenu",
+            "shell.hint.menu",
+            "shell.hint.undo",
+            "shell.menu.modesHeader",
+            "shell.menu.howToPlayHeader",
+            "shell.action.openMenu",
+            "shell.action.undo",
+            "shell.action.settings",
+            "shell.action.newGame",
+            "shell.action.clearBoard",
+            "shell.action.cancel",
+        ]
+        for key in keys {
+            let value = FreeSeriesCopy.localized(key)
+            XCTAssertFalse(value.isEmpty, "Missing value for \(key)")
+            XCTAssertNotEqual(value, key, "Key \(key) was not found in Localizable.strings")
+            XCTAssertFalse(value.contains("["), "Unexpected placeholder bracket in \(key): \(value)")
+        }
+    }
+
+    // MARK: - Palette and WCAG contrast
+
+    func testCorePlayPaletteHasAllFiveCoolorsHues() {
+        XCTAssertEqual(Free.playPalette.count, 5)
+        XCTAssertEqual(hexString(Free.coral), "#EF476F")
+        XCTAssertEqual(hexString(Free.sun), "#FFD166")
+        XCTAssertEqual(hexString(Free.mint), "#06D6A0")
+        XCTAssertEqual(hexString(Free.ocean), "#118AB2")
+        XCTAssertEqual(hexString(Free.midnight), "#073B4C")
+    }
+
+    func testSemanticContrastPairsMeetWCAGInLightAndDarkModes() {
+        let pairs: [(String, UIColor, UIColor, Double)] = [
+            ("label on background", Free.label, Free.background, 4.5),
+            ("label on groupedSurface", Free.label, Free.groupedSurface, 4.5),
+            ("labelSecondary on background", Free.labelSecondary, Free.background, 4.5),
+            ("labelSecondary on groupedSurface", Free.labelSecondary, Free.groupedSurface, 4.5),
+            ("labelTertiary on background", Free.labelTertiary, Free.background, 3.0),
+            ("labelTertiary on groupedSurface", Free.labelTertiary, Free.groupedSurface, 3.0),
+            ("tint on background", Free.tint, Free.background, 4.5),
+            ("tint on groupedSurface", Free.tint, Free.groupedSurface, 4.5),
+            ("tint on groupedBackground", Free.tint, Free.groupedBackground, 4.5),
+            ("onTint on tint", Free.onTint, Free.tint, 4.5),
+            ("onTintSoft on tintSoft", Free.onTintSoft, Free.tintSoft, 4.5),
+            ("pieceStrong on canvas", Free.pieceStrong, Free.canvas, 3.0),
+        ]
+
+        let styles: [(String, UIUserInterfaceStyle)] = [("light", .light), ("dark", .dark)]
+        for (styleName, style) in styles {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            for (name, fg, bg, minimum) in pairs {
+                let ratio = contrastRatio(fg.resolvedColor(with: traits), bg.resolvedColor(with: traits))
+                XCTAssertGreaterThanOrEqual(
+                    ratio,
+                    minimum,
+                    "\(name) in \(styleName) mode has contrast \(String(format: "%.2f", ratio)):1 (required >= \(minimum):1)"
+                )
+            }
+        }
+    }
+
+    // MARK: - Settings persistence and clamping
+
+    func testSettingsDefaultsAndPersistence() {
+        let settings: [FreeSetting] = [
+            .toggle("Sound", key: "sound", default: true),
+            .choice("Speed", key: "speed", options: ["Chill", "Normal", "Fast"], default: "Normal"),
+            .stepper("Lives", key: "lives", range: 1...9, default: 3),
+            .slider("Volume", key: "volume", range: 0...1, default: 0.4),
+            .slider("Balls", key: "balls", range: 2...100, step: 1, default: 20),
+        ]
+        let reader = FreeSettingsReader(modeID: "arcade", settings: settings, store: store)
+
+        XCTAssertTrue(reader.bool("sound"))
+        XCTAssertEqual(reader.string("speed"), "Normal")
+        XCTAssertEqual(reader.int("lives"), 3)
+        XCTAssertEqual(reader.double("volume"), 0.4, accuracy: 1e-6)
+        XCTAssertEqual(reader.int("balls"), 20)
+
+        store.setBool(false, key: "sound", modeID: "arcade")
+        store.setString("Fast", key: "speed", modeID: "arcade")
+        store.setInt(99, key: "lives", modeID: "arcade")
+        store.setDouble(1.8, key: "volume", modeID: "arcade")
+        store.setDouble(14.6, key: "balls", modeID: "arcade")
+
+        XCTAssertFalse(reader.bool("sound"))
+        XCTAssertEqual(reader.string("speed"), "Fast")
+        XCTAssertEqual(reader.int("lives"), 9) // clamped to upper bound
+        XCTAssertEqual(reader.double("volume"), 1.0, accuracy: 1e-6) // clamped
+        XCTAssertEqual(reader.int("balls"), 15) // snapped to step 1
+
+        // Invalid choice falls back to default
+        store.setString("Invalid", key: "speed", modeID: "arcade")
+        XCTAssertEqual(reader.string("speed"), "Normal")
+    }
+
+    // MARK: - Automatic StillKit -> FreeKit migration & custom migration
+
+    func testAutomaticMigrationFromStillKitPreservesStateAndDoesNotOverwrite() {
+        final class SampleMode: FreeGameMode {
+            static let id = "puzzle"
+            let title = "Puzzle"
+            let settings: [FreeSetting] = [
+                .toggle("Hints", key: "hints", default: true),
+                .stepper("Grid", key: "grid", range: 3...9, default: 4),
+            ]
+            func makeGameView(context: FreeModeContext) -> UIView { UIView() }
+            func begin() {}
+        }
+
+        defaults.set("puzzle", forKey: "StillKit.selectedMode")
+        defaults.set(false, forKey: "StillKit.mode.puzzle.hints")
+        defaults.set(7, forKey: "StillKit.mode.puzzle.grid")
+
+        let mode = SampleMode()
+        store.migrateFromStillKit(modes: [mode])
+
+        XCTAssertEqual(store.selectedModeID, "puzzle")
+        XCTAssertNil(defaults.object(forKey: "StillKit.selectedMode"))
+        XCTAssertNil(defaults.object(forKey: "StillKit.mode.puzzle.hints"))
+        XCTAssertNil(defaults.object(forKey: "StillKit.mode.puzzle.grid"))
+
+        let reader = FreeSettingsReader(modeID: "puzzle", settings: mode.settings, store: store)
+        XCTAssertFalse(reader.bool("hints"))
+        XCTAssertEqual(reader.int("grid"), 7)
+
+        // Running again must never overwrite existing FreeKit values.
+        defaults.set("other", forKey: "StillKit.selectedMode")
+        defaults.set(3, forKey: "StillKit.mode.puzzle.grid")
+        store.migrateFromStillKit(modes: [mode])
+        XCTAssertEqual(store.selectedModeID, "puzzle")
+        XCTAssertEqual(reader.int("grid"), 7)
+    }
+
+    func testStorageMigrationCopiesOnceAndDoesNotOverwrite() {
+        defaults.set("oldMode", forKey: "selectedMode")
+        defaults.set(25, forKey: "Diffusion.ballCount")
+        defaults.set(false, forKey: "legacy.sound")
+        defaults.set("Chill", forKey: "legacy.speed")
+        defaults.set(0.75, forKey: "legacy.volume")
+
+        let migration = FreeStorageMigration(store: store)
+        migration.migrateSelectedMode(fromLegacyKey: "selectedMode") { legacy in
+            legacy == "oldMode" ? "diffusion" : legacy
+        }
+        migration.migrateInt(fromLegacyKey: "Diffusion.ballCount", toMode: "diffusion", settingKey: "ballCount")
+        migration.migrateBool(fromLegacyKey: "legacy.sound", toMode: "arcade", settingKey: "sound")
+        migration.migrateString(fromLegacyKey: "legacy.speed", toMode: "arcade", settingKey: "speed")
+        migration.migrateDouble(fromLegacyKey: "legacy.volume", toMode: "arcade", settingKey: "volume")
+
+        XCTAssertEqual(store.selectedModeID, "diffusion")
+        XCTAssertNil(defaults.object(forKey: "selectedMode"))
+        XCTAssertNil(defaults.object(forKey: "Diffusion.ballCount"))
+
+        let diffusionReader = FreeSettingsReader(
+            modeID: "diffusion",
+            settings: [.slider("Balls", key: "ballCount", range: 2...100, step: 1, default: 20)],
+            store: store
+        )
+        XCTAssertEqual(diffusionReader.int("ballCount"), 25)
+
+        // Running migration again with a different legacy value must not overwrite existing FreeKit state.
+        defaults.set("otherMode", forKey: "selectedMode")
+        migration.migrateSelectedMode(fromLegacyKey: "selectedMode")
+        XCTAssertEqual(store.selectedModeID, "diffusion")
+    }
+
+    // MARK: - Debug view-tree auditor
+
+    func testAuditorAllowsGameControlsHUDsAndAppearanceLocks() {
+        let root = UIView()
+        root.overrideUserInterfaceStyle = .dark
+
+        let hud = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+        let button = UIButton(configuration: .freePrimary("Menu"))
+        let piece = UIView()
+        piece.backgroundColor = Free.coral
+        piece.freeCorners(FreeRadius.lg)
+
+        root.addSubview(piece)
+        root.addSubview(hud)
+        root.addSubview(button)
+
+        let violations = FreeGameViewAuditor.audit(viewTree: root, modeID: "playful")
+        XCTAssertTrue(violations.isEmpty, "Expected no violations for gameplay controls or appearance lock, got: \(violations)")
+    }
+
+    func testAuditorFlagsConflictingNavigationChrome() {
+        let cases: [(String, UIView)] = [
+            ("UINavigationBar", UINavigationBar()),
+            ("UITabBar", UITabBar()),
+        ]
+
+        for (name, forbidden) in cases {
+            let root = UIView()
+            let container = UIView()
+            container.addSubview(forbidden)
+            root.addSubview(container)
+
+            let violations = FreeGameViewAuditor.audit(viewTree: root, modeID: "test")
+            XCTAssertFalse(violations.isEmpty, "Expected violation for \(name)")
+            XCTAssertTrue(violations.contains { $0.contains(name) }, "Violation should mention \(name)")
+        }
+    }
+
+    // MARK: - Slider snapping and formatting
+
+    func testSliderSnappingAndFormatting() {
+        let stepped = FreeSetting.slider("Balls", key: "balls", range: 2...10, step: 2, default: 4)
+        XCTAssertEqual(stepped.snappedSliderValue(3.1), 4, accuracy: 1e-9)
+        XCTAssertEqual(stepped.snappedSliderValue(15), 10, accuracy: 1e-9)
+        XCTAssertEqual(stepped.snappedSliderValue(-5), 2, accuracy: 1e-9)
+        XCTAssertEqual(stepped.formattedSliderValue(4), "4")
+
+        let continuous = FreeSetting.slider("Scale", key: "scale", range: 0.5...1.5, default: 1.0)
+        XCTAssertEqual(continuous.formattedSliderValue(1.25), "1.25")
+
+        let custom = FreeSetting.slider("Zoom", key: "zoom", range: 0...1, default: 0.5) {
+            "\(Int(($0 * 100).rounded()))%"
+        }
+        XCTAssertEqual(custom.formattedSliderValue(0.75), "75%")
+    }
+
+    // MARK: - Host lifecycle, mode switching, context hooks and memory cleanup
+
+    func testHostRestoresMigratedModeSupportsContextHooksAndDeallocates() {
+        defaults.set("beta", forKey: "StillKit.selectedMode")
+
+        final class AlphaMode: FreeGameMode {
+            static let id = "alpha"
+            let title = "Alpha"
+            var beginCount = 0
+            var endCount = 0
+            var undoCount = 0
+            var capturedContext: FreeModeContext?
+            let supportsUndo = true
+            func makeGameView(context: FreeModeContext) -> UIView {
+                capturedContext = context
+                return UIView()
+            }
+            func begin() { beginCount += 1 }
+            func end() { endCount += 1 }
+            func undo() { undoCount += 1 }
+        }
+
+        final class BetaMode: FreeGameMode {
+            static let id = "beta"
+            let title = "Beta"
+            var beginCount = 0
+            var endCount = 0
+            func makeGameView(context: FreeModeContext) -> UIView { UIView() }
+            func begin() { beginCount += 1 }
+            func end() { endCount += 1 }
+        }
+
+        final class TestGame: FreeGame {
+            let name = "TestGame"
+            let about = "Test"
+            let modes: [any FreeGameMode]
+            init(modes: [any FreeGameMode]) { self.modes = modes }
+        }
+
+        let alpha = AlphaMode()
+        let beta = BetaMode()
+        weak var weakHost: FreeGameHostViewController?
+
+        autoreleasepool {
+            let host = FreeGameHostViewController(game: TestGame(modes: [alpha, beta]), store: store)
+            weakHost = host
+            host.loadViewIfNeeded()
+
+            // Automatic StillKit migration ran before restoring, so beta is mounted initially.
+            XCTAssertEqual(host.currentMode?.modeID, "beta")
+            XCTAssertEqual(store.selectedModeID, "beta")
+
+            // Switching to the already-active mode is a no-op.
+            XCTAssertFalse(host.prepareModeSwitch(to: beta))
+
+            // Switching to alpha ends beta, persists alpha, mounts and begins alpha.
+            XCTAssertTrue(host.prepareModeSwitch(to: alpha))
+            XCTAssertEqual(beta.endCount, 1)
+            XCTAssertEqual(alpha.beginCount, 1)
+            XCTAssertEqual(host.currentMode?.modeID, "alpha")
+            XCTAssertEqual(store.selectedModeID, "alpha")
+
+            // End splash so interactive host hooks are active.
+            host.finishSplash()
+            XCTAssertTrue(alpha.capturedContext?.undo() ?? false)
+            XCTAssertEqual(alpha.undoCount, 1)
+        }
+
+        // Host must not be retained by gesture closures, mode contexts, or subviews.
+        XCTAssertNil(weakHost, "FreeGameHostViewController leaked after release")
+    }
+
+    // MARK: - Helpers
+
+    private func relativeLuminance(_ color: UIColor) -> Double {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        func linear(_ channel: CGFloat) -> Double {
+            let c = Double(min(max(channel, 0), 1))
+            return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    private func contrastRatio(_ a: UIColor, _ b: UIColor) -> Double {
+        let la = relativeLuminance(a)
+        let lb = relativeLuminance(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    private func hexString(_ color: UIColor) -> String {
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02X%02X%02X", Int(round(r * 255)), Int(round(g * 255)), Int(round(b * 255)))
+    }
+}

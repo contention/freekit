@@ -4,12 +4,20 @@
 import PackageDescription
 
 let package = Package(
-    name: "StillKit",
+    name: "FreeKit",
+    defaultLocalization: "en",
     platforms: [.iOS(.v17)],
     products: [
-        .library(name: "StillKit", targets: ["StillKit"])
+        .library(name: "FreeKit", targets: ["FreeKit"])
     ],
     targets: [
-        .target(name: "StillKit")
+        .target(
+            name: "FreeKit",
+            resources: [.process("Resources")]
+        ),
+        .testTarget(
+            name: "FreeKitTests",
+            dependencies: ["FreeKit"]
+        ),
     ]
 )
