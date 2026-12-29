@@ -91,6 +91,7 @@ final class FreeGameHostViewController: UIViewController {
     private(set) var currentMode: (any FreeGameMode)?
     private var currentGameView: UIView?
     private var modeContexts: [String: FreeModeContext] = [:]
+    private lazy var globalSettingsReader = FreeSettingsReader(scope: .global, settings: game.settings, store: store)
 
     private let gameContainer = FreeGameContainerView()
     private lazy var hintView = FreeHintView.pinned(to: view)
@@ -203,6 +204,7 @@ final class FreeGameHostViewController: UIViewController {
         let reader = FreeSettingsReader(modeID: mode.modeID, settings: mode.settings, store: store)
         let created = FreeModeContext(
             settings: reader,
+            globalSettings: globalSettingsReader,
             onDeferredEdgesChanged: { [weak self] in
                 self?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
             },
@@ -576,7 +578,7 @@ final class FreeGameHostViewController: UIViewController {
             settingsBuilder = { [weak self] in
                 guard let self else { return UIViewController() }
                 let ctx = self.context(for: mode)
-                return FreeModeSettingsViewController(title: mode.title, modeID: mode.modeID,
+                return FreeModeSettingsViewController(title: mode.title, scope: .mode(mode.modeID),
                                                       settings: mode.settings, store: self.store) { key in
                     mode.settingDidChange(key: key, context: ctx)
                 }
@@ -622,16 +624,38 @@ final class FreeGameHostViewController: UIViewController {
             .disabled(FreeSeriesCopy.seriesMoreApps),
         ]
 
-        let sections: [FreeMenu.Section] = [
+        var sections: [FreeMenu.Section] = [
             FreeMenu.Section(FreeSeriesCopy.modesHeader, items: modeItems),
+        ]
+
+        // Optional section: Global game settings (when declared on FreeGame).
+        if !game.settings.isEmpty {
+            let globalItem = FreeMenu.Item.navigation(FreeSeriesCopy.settings, symbol: "gearshape") { [weak self] in
+                guard let self else { return UIViewController() }
+                return FreeModeSettingsViewController(title: FreeSeriesCopy.settings, scope: .global,
+                                                      settings: self.game.settings, store: self.store) { [weak self] key in
+                    self?.notifyGlobalSettingChanged(key: key)
+                }
+            }
+            sections.append(FreeMenu.Section(items: [globalItem]))
+        }
+
+        sections.append(contentsOf: [
             FreeMenu.Section(FreeSeriesCopy.howToPlayHeader, items: howToPlayItems),
             FreeMenu.Section(FreeSeriesCopy.seriesSectionTitle, items: seriesItems),
-        ]
+        ])
 
         let footer = [FreeMenu.version(of: game.name)] + game.credits
 
         return FreeMenu(title: game.name, logo: game.logo, about: game.about,
                         sections: sections, footer: footer)
+    }
+
+    func notifyGlobalSettingChanged(key: String) {
+        game.settingDidChange(key: key, settings: globalSettingsReader)
+        if let active = currentMode {
+            active.globalSettingDidChange(key: key, context: context(for: active))
+        }
     }
 }
 

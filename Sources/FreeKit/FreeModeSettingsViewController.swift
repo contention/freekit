@@ -6,6 +6,7 @@ import UIKit
 final class FreeModeSettingsViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
     private struct SectionModel {
         let header: String?
+        let footer: String?
         let rows: [RowModel]
     }
 
@@ -17,7 +18,7 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
         case sliderControl(FreeSetting)
     }
 
-    private let modeID: String
+    private let scope: FreeSettingsScope
     private let settings: [FreeSetting]
     private let store: FreeSettingsStore
     private let onChange: @MainActor (String) -> Void
@@ -30,10 +31,11 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
     private var sliderValueRegistration: UICollectionView.CellRegistration<UICollectionViewListCell, FreeSetting>!
     private var sliderControlRegistration: UICollectionView.CellRegistration<UICollectionViewListCell, FreeSetting>!
     private var headerRegistration: UICollectionView.SupplementaryRegistration<UICollectionViewListCell>!
+    private var footerRegistration: UICollectionView.SupplementaryRegistration<UICollectionViewListCell>!
 
-    init(title: String, modeID: String, settings: [FreeSetting], store: FreeSettingsStore,
+    init(title: String, scope: FreeSettingsScope, settings: [FreeSetting], store: FreeSettingsStore,
          onChange: @escaping @MainActor (String) -> Void) {
-        self.modeID = modeID
+        self.scope = scope
         self.settings = settings
         self.store = store
         self.onChange = onChange
@@ -49,25 +51,37 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
         var result: [SectionModel] = []
         var groupedSimpleRows: [RowModel] = []
 
-        func flushSimpleRows() {
+        func flushSimpleRows(footer: String? = nil) {
             guard !groupedSimpleRows.isEmpty else { return }
-            result.append(SectionModel(header: nil, rows: groupedSimpleRows))
+            result.append(SectionModel(header: nil, footer: footer, rows: groupedSimpleRows))
             groupedSimpleRows.removeAll()
         }
 
         for setting in settings {
             switch setting.kind {
             case .toggle:
-                groupedSimpleRows.append(.toggle(setting))
+                if setting.footer != nil {
+                    flushSimpleRows()
+                    result.append(SectionModel(header: nil, footer: setting.footer, rows: [.toggle(setting)]))
+                } else {
+                    groupedSimpleRows.append(.toggle(setting))
+                }
             case .stepper:
-                groupedSimpleRows.append(.stepper(setting))
+                if setting.footer != nil {
+                    flushSimpleRows()
+                    result.append(SectionModel(header: nil, footer: setting.footer, rows: [.stepper(setting)]))
+                } else {
+                    groupedSimpleRows.append(.stepper(setting))
+                }
             case .choice(let options, _, _):
                 flushSimpleRows()
                 result.append(SectionModel(header: setting.title,
+                                           footer: setting.footer,
                                            rows: options.map { .choiceOption(setting: setting, option: $0) }))
             case .slider:
                 flushSimpleRows()
                 result.append(SectionModel(header: nil,
+                                           footer: setting.footer,
                                            rows: [.sliderValue(setting), .sliderControl(setting)]))
             }
         }
@@ -81,10 +95,12 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
 
         let layout = UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
             var config = FreeList.insetGrouped()
-            if let self, sectionIndex < self.sections.count, self.sections[sectionIndex].header != nil {
-                config.headerMode = .supplementary
+            if let self, sectionIndex < self.sections.count {
+                config.headerMode = self.sections[sectionIndex].header != nil ? .supplementary : .none
+                config.footerMode = self.sections[sectionIndex].footer != nil ? .supplementary : .none
             } else {
                 config.headerMode = .none
+                config.footerMode = .none
             }
             return .list(using: config, layoutEnvironment: environment)
         }
@@ -137,11 +153,11 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
         toggleRegistration = .init { [weak self] cell, _, setting in
             guard let self else { return }
             let rowView = cell.freeHostedView { FreeToggleRowView() }
-            let isOn = self.store.bool(for: setting, modeID: self.modeID)
+            let isOn = self.store.bool(for: setting, scope: self.scope)
             rowView.configure(title: setting.title, isOn: isOn) { [weak self] newValue in
                 guard let self else { return }
                 FreeHaptics.touch()
-                self.store.setBool(newValue, key: setting.key, modeID: self.modeID)
+                self.store.setBool(newValue, key: setting.key, scope: self.scope)
                 self.onChange(setting.key)
             }
         }
@@ -149,11 +165,11 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
         stepperRegistration = .init { [weak self] cell, _, setting in
             guard let self, case .stepper(let range, let step, _) = setting.kind else { return }
             let rowView = cell.freeHostedView { FreeStepperRowView() }
-            let current = self.store.int(for: setting, modeID: self.modeID)
+            let current = self.store.int(for: setting, scope: self.scope)
             rowView.configure(title: setting.title, value: current, range: range, step: step) { [weak self] newValue in
                 guard let self else { return }
                 FreeHaptics.tick()
-                self.store.setInt(newValue, key: setting.key, modeID: self.modeID)
+                self.store.setInt(newValue, key: setting.key, scope: self.scope)
                 self.onChange(setting.key)
             }
         }
@@ -161,7 +177,7 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
         choiceRegistration = .init { [weak self] cell, _, pair in
             guard let self else { return }
             let (setting, option) = pair
-            let selected = self.store.string(for: setting, modeID: self.modeID) == option
+            let selected = self.store.string(for: setting, scope: self.scope) == option
             var content = UIListContentConfiguration.cell()
             content.text = setting.formattedChoiceOption(option, traits: self.traitCollection)
             content.textProperties.font = .preferredFont(forTextStyle: .body)
@@ -176,7 +192,7 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
 
         sliderValueRegistration = .init { [weak self] cell, _, setting in
             guard let self else { return }
-            let value = self.store.double(for: setting, modeID: self.modeID)
+            let value = self.store.double(for: setting, scope: self.scope)
             var content = UIListContentConfiguration.valueCell()
             content.text = setting.title
             content.secondaryText = setting.formattedSliderValue(value)
@@ -198,15 +214,15 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
         sliderControlRegistration = .init { [weak self] cell, indexPath, setting in
             guard let self, case .slider(let range, let step, _, _) = setting.kind else { return }
             let slider = cell.freeHostedView { FreeSettingSlider() }
-            let current = self.store.double(for: setting, modeID: self.modeID)
+            let current = self.store.double(for: setting, scope: self.scope)
             slider.configure(setting: setting, range: range, value: current) { [weak self] snapped in
                 guard let self else { return }
-                let previous = self.store.double(for: setting, modeID: self.modeID)
+                let previous = self.store.double(for: setting, scope: self.scope)
                 guard abs(snapped - previous) > 1e-9 else { return }
                 let previousLabel = setting.formattedSliderValue(previous)
                 let nextLabel = setting.formattedSliderValue(snapped)
                 if step != nil { FreeHaptics.tick() }
-                self.store.setDouble(snapped, key: setting.key, modeID: self.modeID)
+                self.store.setDouble(snapped, key: setting.key, scope: self.scope)
                 self.onChange(setting.key)
                 if nextLabel != previousLabel {
                     let valueIndexPath = IndexPath(item: max(0, indexPath.item - 1), section: indexPath.section)
@@ -221,6 +237,16 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
             content.text = self.sections[indexPath.section].header
             content.textProperties.color = Free.labelSecondary
             header.contentConfiguration = content
+        }
+
+        footerRegistration = .init(elementKind: UICollectionView.elementKindSectionFooter) { [weak self] footer, _, indexPath in
+            guard let self else { return }
+            var content = UIListContentConfiguration.groupedFooter()
+            content.text = self.sections[indexPath.section].footer
+            content.textProperties.color = Free.labelSecondary
+            content.textProperties.numberOfLines = 0
+            content.textProperties.adjustsFontForContentSizeCategory = true
+            footer.contentConfiguration = content
         }
     }
 
@@ -251,7 +277,10 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
 
     func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String,
                         at indexPath: IndexPath) -> UICollectionReusableView {
-        collectionView.dequeueConfiguredReusableSupplementary(using: headerRegistration, for: indexPath)
+        if kind == UICollectionView.elementKindSectionFooter {
+            return collectionView.dequeueConfiguredReusableSupplementary(using: footerRegistration, for: indexPath)
+        }
+        return collectionView.dequeueConfiguredReusableSupplementary(using: headerRegistration, for: indexPath)
     }
 
     // MARK: Selection
@@ -264,10 +293,10 @@ final class FreeModeSettingsViewController: UIViewController, UICollectionViewDa
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         guard case .choiceOption(let setting, let option) = sections[indexPath.section].rows[indexPath.item] else { return }
-        let current = store.string(for: setting, modeID: modeID)
+        let current = store.string(for: setting, scope: scope)
         guard current != option else { return }
         FreeHaptics.tick()
-        store.setString(option, key: setting.key, modeID: modeID)
+        store.setString(option, key: setting.key, scope: scope)
         onChange(setting.key)
         let paths = sections[indexPath.section].rows.indices.map { IndexPath(item: $0, section: indexPath.section) }
         collectionView.reconfigureItems(at: paths)

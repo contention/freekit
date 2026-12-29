@@ -38,6 +38,15 @@ public protocol FreeGame {
     /// The game's modes in menu order. The first mode is used on first launch.
     var modes: [any FreeGameMode] { get }
 
+    /// Declarative app-wide settings shared across all modes. When non-empty, the host
+    /// shows a Settings row in the series menu, applies changes live, persists values
+    /// on the device, and notifies `settingDidChange(key:settings:)` (and the active
+    /// mode's `globalSettingDidChange(key:context:)`).
+    var settings: [FreeSetting] { get }
+
+    /// Called immediately when one of the game's global settings changes in the menu.
+    func settingDidChange(key: String, settings: FreeSettingsReader)
+
     /// Optional one-time migration from legacy `UserDefaults` keys into FreeKit's
     /// storage, called before the host restores the selected mode and settings.
     /// (Any legacy `StillKit.*` keys are migrated automatically before this runs.)
@@ -49,7 +58,9 @@ public extension FreeGame {
     var howToPlay: [String] { [] }
     var credits: [String] { [] }
     var prefersStatusBarHidden: Bool { false }
+    var settings: [FreeSetting] { [] }
     func makeSplash() -> FreeSplash { FreeSplash() }
+    func settingDidChange(key: String, settings: FreeSettingsReader) {}
     func migrateStorage(using migration: FreeStorageMigration) {}
 }
 
@@ -117,6 +128,10 @@ public protocol FreeGameMode: AnyObject {
     /// Called immediately when one of this mode's settings changes in the menu.
     func settingDidChange(key: String, context: FreeModeContext)
 
+    /// Called immediately when one of the game's global settings (`FreeGame.settings`)
+    /// changes in the menu while this mode is active.
+    func globalSettingDidChange(key: String, context: FreeModeContext)
+
     /// Called on device shake (or via `context.undo()`, VoiceOver, or the menu's fallback Undo
     /// button) when `supportsUndo` and `canUndo` are `true`.
     func undo()
@@ -133,6 +148,7 @@ public extension FreeGameMode {
     func splashLanding(in gameView: UIView, carriedFrame: CGRect) -> FreeSplashLanding? { nil }
     func end() {}
     func settingDidChange(key: String, context: FreeModeContext) {}
+    func globalSettingDidChange(key: String, context: FreeModeContext) {}
     func undo() {}
 }
 
@@ -152,15 +168,21 @@ public final class FreeModeContext {
     /// Reads this mode's persisted setting values, falling back to their declared defaults.
     public let settings: FreeSettingsReader
 
+    /// Reads the game's persisted global setting values (`FreeGame.settings`),
+    /// falling back to their declared defaults.
+    public let globalSettings: FreeSettingsReader
+
     private let onDeferredEdgesChanged: @MainActor () -> Void
     private let onOpenMenu: @MainActor () -> Bool
     private let onUndo: @MainActor () -> Bool
 
     init(settings: FreeSettingsReader,
+         globalSettings: FreeSettingsReader,
          onDeferredEdgesChanged: @escaping @MainActor () -> Void = {},
          onOpenMenu: @escaping @MainActor () -> Bool = { false },
          onUndo: @escaping @MainActor () -> Bool = { false }) {
         self.settings = settings
+        self.globalSettings = globalSettings
         self.onDeferredEdgesChanged = onDeferredEdgesChanged
         self.onOpenMenu = onOpenMenu
         self.onUndo = onUndo

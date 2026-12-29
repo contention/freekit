@@ -50,6 +50,7 @@ struct FreeMenu {
         enum Kind {
             case choice(detail: String?, isSelected: Bool, actions: [RowAction],
                         settings: (@MainActor () -> UIViewController)?)
+            case navigation(symbol: String?, destination: @MainActor () -> UIViewController)
             case text
             case disabled
         }
@@ -68,6 +69,12 @@ struct FreeMenu {
                  kind: .choice(detail: detail, isSelected: isSelected, actions: actions, settings: settings),
                  beforeClose: beforeClose,
                  handler: action)
+        }
+
+        static func navigation(_ title: String, symbol: String? = nil,
+                               destination: @escaping @MainActor () -> UIViewController) -> Item {
+            Item(title: title, kind: .navigation(symbol: symbol, destination: destination),
+                 beforeClose: nil, handler: nil)
         }
 
         static func text(_ text: String) -> Item {
@@ -270,6 +277,22 @@ final class FreeMenuViewController: UIViewController, UICollectionViewDataSource
                 }
                 cell.accessibilityCustomActions = custom.isEmpty ? nil : custom
 
+            case .navigation(let symbol, _):
+                var content = UIListContentConfiguration.cell()
+                content.text = item.title
+                if let symbol {
+                    content.image = UIImage(systemName: symbol)
+                    content.imageProperties.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+                    content.imageProperties.tintColor = Free.tint
+                }
+                content.textProperties.font = FreeFont.rounded(.headline)
+                content.textProperties.color = Free.label
+                content.textProperties.numberOfLines = 0
+                content.textProperties.adjustsFontForContentSizeCategory = true
+                cell.contentConfiguration = content
+                cell.accessories = [.disclosureIndicator()]
+                cell.accessibilityTraits = [.button]
+
             case .text:
                 var content = UIListContentConfiguration.cell()
                 content.text = item.title
@@ -342,12 +365,18 @@ final class FreeMenuViewController: UIViewController, UICollectionViewDataSource
     // MARK: Selection
 
     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
-        sections[indexPath.section].items[indexPath.item].handler != nil
+        let item = sections[indexPath.section].items[indexPath.item]
+        if case .navigation = item.kind { return true }
+        return item.handler != nil
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
         let item = sections[indexPath.section].items[indexPath.item]
+        if case .navigation(_, let destination) = item.kind {
+            showSettings(destination(), for: item.title)
+            return
+        }
         guard let handler = item.handler else { return }
 
         run(handler, beforeClose: item.beforeClose, confirmation: nil,

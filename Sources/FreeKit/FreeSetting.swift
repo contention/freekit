@@ -18,17 +18,20 @@ public struct FreeSetting: Sendable {
 
     public let key: String
     public let title: String
+    public let footer: String?
     let kind: Kind
 
-    private init(key: String, title: String, kind: Kind) {
+    private init(key: String, title: String, footer: String? = nil, kind: Kind) {
         self.key = key
         self.title = title
+        self.footer = footer
         self.kind = kind
     }
 
     /// A boolean switch.
-    public static func toggle(_ title: String, key: String, default defaultValue: Bool) -> FreeSetting {
-        FreeSetting(key: key, title: title, kind: .toggle(defaultValue: defaultValue))
+    public static func toggle(_ title: String, key: String, default defaultValue: Bool,
+                              footer: String? = nil) -> FreeSetting {
+        FreeSetting(key: key, title: title, footer: footer, kind: .toggle(defaultValue: defaultValue))
     }
 
     /// One selection from a fixed list of options.
@@ -38,26 +41,29 @@ public struct FreeSetting: Sendable {
     /// the stored option value stable.
     public static func choice(_ title: String, key: String, options: [String],
                               default defaultValue: String,
+                              footer: String? = nil,
                               optionLabel: (@Sendable (String, UITraitCollection) -> String)? = nil) -> FreeSetting {
-        FreeSetting(key: key, title: title,
+        FreeSetting(key: key, title: title, footer: footer,
                     kind: .choice(options: options, defaultValue: defaultValue, optionLabel: optionLabel))
     }
 
     /// A whole-number stepper within `range`.
     public static func stepper(_ title: String, key: String, range: ClosedRange<Int>,
-                               step: Int = 1, default defaultValue: Int) -> FreeSetting {
+                               step: Int = 1, default defaultValue: Int,
+                               footer: String? = nil) -> FreeSetting {
         let safeStep = max(1, step)
         let clamped = min(max(defaultValue, range.lowerBound), range.upperBound)
-        return FreeSetting(key: key, title: title,
+        return FreeSetting(key: key, title: title, footer: footer,
                            kind: .stepper(range: range, step: safeStep, defaultValue: clamped))
     }
 
     /// A slider within `range`. Pass `step` (for example `1`) for discrete increments.
     public static func slider(_ title: String, key: String, range: ClosedRange<Double>,
                               step: Double? = nil, default defaultValue: Double,
+                              footer: String? = nil,
                               valueLabel: (@Sendable (Double) -> String)? = nil) -> FreeSetting {
         let clamped = min(max(defaultValue, range.lowerBound), range.upperBound)
-        return FreeSetting(key: key, title: title,
+        return FreeSetting(key: key, title: title, footer: footer,
                            kind: .slider(range: range, step: step, defaultValue: clamped, valueLabel: valueLabel))
     }
 
@@ -89,6 +95,18 @@ public struct FreeSetting: Sendable {
 
 // MARK: - Persistence store (internal)
 
+enum FreeSettingsScope: Equatable {
+    case global
+    case mode(String)
+
+    var debugDescription: String {
+        switch self {
+        case .global: "global settings"
+        case .mode(let id): "mode '\(id)'"
+        }
+    }
+}
+
 final class FreeSettingsStore {
     static let selectedModeKey = "FreeKit.selectedMode"
     static let legacyStillSelectedModeKey = "StillKit.selectedMode"
@@ -99,8 +117,19 @@ final class FreeSettingsStore {
         self.defaults = defaults
     }
 
+    static func globalStorageKey(settingKey: String) -> String {
+        "FreeKit.global.\(settingKey)"
+    }
+
     static func storageKey(modeID: String, settingKey: String) -> String {
         "FreeKit.mode.\(modeID).\(settingKey)"
+    }
+
+    static func storageKey(scope: FreeSettingsScope, settingKey: String) -> String {
+        switch scope {
+        case .global: globalStorageKey(settingKey: settingKey)
+        case .mode(let modeID): storageKey(modeID: modeID, settingKey: settingKey)
+        }
     }
 
     static func legacyStillStorageKey(modeID: String, settingKey: String) -> String {
@@ -142,8 +171,8 @@ final class FreeSettingsStore {
         }
     }
 
-    func bool(for setting: FreeSetting, modeID: String) -> Bool {
-        let key = Self.storageKey(modeID: modeID, settingKey: setting.key)
+    func bool(for setting: FreeSetting, scope: FreeSettingsScope) -> Bool {
+        let key = Self.storageKey(scope: scope, settingKey: setting.key)
         if defaults.object(forKey: key) != nil {
             return defaults.bool(forKey: key)
         }
@@ -151,12 +180,20 @@ final class FreeSettingsStore {
         return false
     }
 
-    func setBool(_ value: Bool, key settingKey: String, modeID: String) {
-        defaults.set(value, forKey: Self.storageKey(modeID: modeID, settingKey: settingKey))
+    func bool(for setting: FreeSetting, modeID: String) -> Bool {
+        bool(for: setting, scope: .mode(modeID))
     }
 
-    func string(for setting: FreeSetting, modeID: String) -> String {
-        let key = Self.storageKey(modeID: modeID, settingKey: setting.key)
+    func setBool(_ value: Bool, key settingKey: String, scope: FreeSettingsScope) {
+        defaults.set(value, forKey: Self.storageKey(scope: scope, settingKey: settingKey))
+    }
+
+    func setBool(_ value: Bool, key settingKey: String, modeID: String) {
+        setBool(value, key: settingKey, scope: .mode(modeID))
+    }
+
+    func string(for setting: FreeSetting, scope: FreeSettingsScope) -> String {
+        let key = Self.storageKey(scope: scope, settingKey: setting.key)
         if case .choice(let options, let defaultValue, _) = setting.kind {
             if let stored = defaults.string(forKey: key), options.contains(stored) {
                 return stored
@@ -166,12 +203,20 @@ final class FreeSettingsStore {
         return defaults.string(forKey: key) ?? ""
     }
 
-    func setString(_ value: String, key settingKey: String, modeID: String) {
-        defaults.set(value, forKey: Self.storageKey(modeID: modeID, settingKey: settingKey))
+    func string(for setting: FreeSetting, modeID: String) -> String {
+        string(for: setting, scope: .mode(modeID))
     }
 
-    func int(for setting: FreeSetting, modeID: String) -> Int {
-        let key = Self.storageKey(modeID: modeID, settingKey: setting.key)
+    func setString(_ value: String, key settingKey: String, scope: FreeSettingsScope) {
+        defaults.set(value, forKey: Self.storageKey(scope: scope, settingKey: settingKey))
+    }
+
+    func setString(_ value: String, key settingKey: String, modeID: String) {
+        setString(value, key: settingKey, scope: .mode(modeID))
+    }
+
+    func int(for setting: FreeSetting, scope: FreeSettingsScope) -> Int {
+        let key = Self.storageKey(scope: scope, settingKey: setting.key)
         switch setting.kind {
         case .stepper(let range, _, let defaultValue):
             if let stored = defaults.object(forKey: key) as? NSNumber {
@@ -187,12 +232,20 @@ final class FreeSettingsStore {
         }
     }
 
-    func setInt(_ value: Int, key settingKey: String, modeID: String) {
-        defaults.set(value, forKey: Self.storageKey(modeID: modeID, settingKey: settingKey))
+    func int(for setting: FreeSetting, modeID: String) -> Int {
+        int(for: setting, scope: .mode(modeID))
     }
 
-    func double(for setting: FreeSetting, modeID: String) -> Double {
-        let key = Self.storageKey(modeID: modeID, settingKey: setting.key)
+    func setInt(_ value: Int, key settingKey: String, scope: FreeSettingsScope) {
+        defaults.set(value, forKey: Self.storageKey(scope: scope, settingKey: settingKey))
+    }
+
+    func setInt(_ value: Int, key settingKey: String, modeID: String) {
+        setInt(value, key: settingKey, scope: .mode(modeID))
+    }
+
+    func double(for setting: FreeSetting, scope: FreeSettingsScope) -> Double {
+        let key = Self.storageKey(scope: scope, settingKey: setting.key)
         switch setting.kind {
         case .slider(let range, _, let defaultValue, _):
             if let stored = defaults.object(forKey: key) as? NSNumber {
@@ -210,29 +263,38 @@ final class FreeSettingsStore {
         }
     }
 
+    func double(for setting: FreeSetting, modeID: String) -> Double {
+        double(for: setting, scope: .mode(modeID))
+    }
+
+    func setDouble(_ value: Double, key settingKey: String, scope: FreeSettingsScope) {
+        defaults.set(value, forKey: Self.storageKey(scope: scope, settingKey: settingKey))
+    }
+
     func setDouble(_ value: Double, key settingKey: String, modeID: String) {
-        defaults.set(value, forKey: Self.storageKey(modeID: modeID, settingKey: settingKey))
+        setDouble(value, key: settingKey, scope: .mode(modeID))
     }
 }
 
 // MARK: - Settings reader (public)
 
-/// Reads persisted values for one `FreeGameMode`.
+/// Reads persisted values for a `FreeGame` (global settings) or one `FreeGameMode`.
 ///
-/// Accessed via `context.settings` inside a mode. Always returns a value within the
+/// Accessed via `context.settings`, `context.globalSettings`, or
+/// `FreeGame.settingDidChange(key:settings:)`. Always returns a value within the
 /// setting's declared range or options, falling back to its default.
 public final class FreeSettingsReader {
-    private let modeID: String
+    private let scope: FreeSettingsScope
     private let settingsByKey: [String: FreeSetting]
     private let store: FreeSettingsStore
 
-    init(modeID: String, settings: [FreeSetting], store: FreeSettingsStore) {
-        self.modeID = modeID
+    init(scope: FreeSettingsScope, settings: [FreeSetting], store: FreeSettingsStore) {
+        self.scope = scope
         var map: [String: FreeSetting] = [:]
         map.reserveCapacity(settings.count)
         for setting in settings {
             if map[setting.key] != nil {
-                assertionFailure("FreeKit: duplicate setting key '\(setting.key)' for mode '\(modeID)'")
+                assertionFailure("FreeKit: duplicate setting key '\(setting.key)' for \(scope.debugDescription)")
                 continue
             }
             map[setting.key] = setting
@@ -241,29 +303,33 @@ public final class FreeSettingsReader {
         self.store = store
     }
 
+    convenience init(modeID: String, settings: [FreeSetting], store: FreeSettingsStore) {
+        self.init(scope: .mode(modeID), settings: settings, store: store)
+    }
+
     public func bool(_ key: String) -> Bool {
         guard let setting = setting(for: key) else { return false }
-        return store.bool(for: setting, modeID: modeID)
+        return store.bool(for: setting, scope: scope)
     }
 
     public func string(_ key: String) -> String {
         guard let setting = setting(for: key) else { return "" }
-        return store.string(for: setting, modeID: modeID)
+        return store.string(for: setting, scope: scope)
     }
 
     public func int(_ key: String) -> Int {
         guard let setting = setting(for: key) else { return 0 }
-        return store.int(for: setting, modeID: modeID)
+        return store.int(for: setting, scope: scope)
     }
 
     public func double(_ key: String) -> Double {
         guard let setting = setting(for: key) else { return 0 }
-        return store.double(for: setting, modeID: modeID)
+        return store.double(for: setting, scope: scope)
     }
 
     private func setting(for key: String) -> FreeSetting? {
         guard let setting = settingsByKey[key] else {
-            assertionFailure("FreeKit: unknown setting key '\(key)' for mode '\(modeID)'")
+            assertionFailure("FreeKit: unknown setting key '\(key)' for \(scope.debugDescription)")
             return nil
         }
         return setting
@@ -296,37 +362,65 @@ public struct FreeStorageMigration {
         store.defaults.removeObject(forKey: legacyKey)
     }
 
-    /// Migrates a boolean setting from `legacyKey`.
+    /// Migrates a boolean setting from `legacyKey` into a mode setting.
     public func migrateBool(fromLegacyKey legacyKey: String, toMode modeID: String, settingKey: String) {
-        migrateValue(fromLegacyKey: legacyKey, toMode: modeID, settingKey: settingKey) { defaults in
+        migrateValue(fromLegacyKey: legacyKey, scope: .mode(modeID), settingKey: settingKey) { defaults in
             defaults.object(forKey: legacyKey) != nil ? defaults.bool(forKey: legacyKey) : nil
         }
     }
 
-    /// Migrates a string setting from `legacyKey`.
+    /// Migrates a string setting from `legacyKey` into a mode setting.
     public func migrateString(fromLegacyKey legacyKey: String, toMode modeID: String, settingKey: String) {
-        migrateValue(fromLegacyKey: legacyKey, toMode: modeID, settingKey: settingKey) { defaults in
+        migrateValue(fromLegacyKey: legacyKey, scope: .mode(modeID), settingKey: settingKey) { defaults in
             defaults.string(forKey: legacyKey)
         }
     }
 
-    /// Migrates an integer setting from `legacyKey`. Works for both `.stepper` and integer `.slider` settings.
+    /// Migrates an integer setting from `legacyKey` into a mode setting. Works for both `.stepper` and integer `.slider` settings.
     public func migrateInt(fromLegacyKey legacyKey: String, toMode modeID: String, settingKey: String) {
-        migrateValue(fromLegacyKey: legacyKey, toMode: modeID, settingKey: settingKey) { defaults in
+        migrateValue(fromLegacyKey: legacyKey, scope: .mode(modeID), settingKey: settingKey) { defaults in
             (defaults.object(forKey: legacyKey) as? NSNumber)?.intValue
         }
     }
 
-    /// Migrates a floating-point setting from `legacyKey`.
+    /// Migrates a floating-point setting from `legacyKey` into a mode setting.
     public func migrateDouble(fromLegacyKey legacyKey: String, toMode modeID: String, settingKey: String) {
-        migrateValue(fromLegacyKey: legacyKey, toMode: modeID, settingKey: settingKey) { defaults in
+        migrateValue(fromLegacyKey: legacyKey, scope: .mode(modeID), settingKey: settingKey) { defaults in
             (defaults.object(forKey: legacyKey) as? NSNumber)?.doubleValue
         }
     }
 
-    private func migrateValue(fromLegacyKey legacyKey: String, toMode modeID: String,
+    /// Migrates a boolean setting from `legacyKey` into a global game setting.
+    public func migrateGlobalBool(fromLegacyKey legacyKey: String, settingKey: String) {
+        migrateValue(fromLegacyKey: legacyKey, scope: .global, settingKey: settingKey) { defaults in
+            defaults.object(forKey: legacyKey) != nil ? defaults.bool(forKey: legacyKey) : nil
+        }
+    }
+
+    /// Migrates a string setting from `legacyKey` into a global game setting.
+    public func migrateGlobalString(fromLegacyKey legacyKey: String, settingKey: String) {
+        migrateValue(fromLegacyKey: legacyKey, scope: .global, settingKey: settingKey) { defaults in
+            defaults.string(forKey: legacyKey)
+        }
+    }
+
+    /// Migrates an integer setting from `legacyKey` into a global game setting.
+    public func migrateGlobalInt(fromLegacyKey legacyKey: String, settingKey: String) {
+        migrateValue(fromLegacyKey: legacyKey, scope: .global, settingKey: settingKey) { defaults in
+            (defaults.object(forKey: legacyKey) as? NSNumber)?.intValue
+        }
+    }
+
+    /// Migrates a floating-point setting from `legacyKey` into a global game setting.
+    public func migrateGlobalDouble(fromLegacyKey legacyKey: String, settingKey: String) {
+        migrateValue(fromLegacyKey: legacyKey, scope: .global, settingKey: settingKey) { defaults in
+            (defaults.object(forKey: legacyKey) as? NSNumber)?.doubleValue
+        }
+    }
+
+    private func migrateValue(fromLegacyKey legacyKey: String, scope: FreeSettingsScope,
                               settingKey: String, read: (UserDefaults) -> Any?) {
-        let destination = FreeSettingsStore.storageKey(modeID: modeID, settingKey: settingKey)
+        let destination = FreeSettingsStore.storageKey(scope: scope, settingKey: settingKey)
         guard store.defaults.object(forKey: destination) == nil,
               let value = read(store.defaults) else { return }
         store.defaults.set(value, forKey: destination)

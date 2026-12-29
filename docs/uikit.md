@@ -54,6 +54,8 @@ final class MyGame: FreeGame {
 }
 ```
 
+- `settings: [FreeSetting]` on `FreeGame`: optional app-wide settings shared across all modes (for example Sound effects or Haptics). When non-empty, the host adds a Settings row to the series menu, applies changes live, persists them on the device, notifies `FreeGame.settingDidChange(key:settings:)` and the active mode's `globalSettingDidChange(key:context:)`, and exposes them through `context.globalSettings`.
+
 Set `showsName: false` on `FreeSplash` when `logo` itself is the app's wordmark. VoiceOver always announces `game.name`, then moves focus to the game view when the splash ends. Under Reduce Motion, the splash crossfades without movement. The splash runs on cold launch only, never when returning from the background.
 
 ### 3. Build each mode
@@ -89,9 +91,10 @@ The menu structure is consistent across the series and rebuilt fresh each time a
 
 1. Logo and title in the navigation bar, `about` centred above the list.
 2. **Game mode** section: every mode in `modes` order, current mode checked, row actions on the current mode (including fallback Undo when Shake to Undo is off), and a settings gear on every mode with non-empty `settings`.
-3. **How to play** section: the current mode's `howToPlay`, the game's `howToPlay`, and FreeKit's localisable gesture notes.
-4. **FreeKit** section: FreeKit's shared localisable promise ("100% free. No ads, no in-app purchases, no subscriptions, no accounts, no tracking."), privacy line and "More FreeKit games" row.
-5. **Footer**: version line (`name version (build)`) followed by `credits`.
+3. **Settings** row (when `game.settings` is non-empty): pushes the app-wide settings screen for `FreeGame.settings`.
+4. **How to play** section: the current mode's `howToPlay`, the game's `howToPlay`, and FreeKit's localisable gesture notes.
+5. **FreeKit** section: FreeKit's shared localisable promise ("100% free. No ads, no in-app purchases, no subscriptions, no accounts, no tracking."), privacy line and "More FreeKit games" row.
+6. **Footer**: version line (`name version (build)`) followed by `credits`.
 
 ## Visual primitives (inside game views and non-game apps)
 

@@ -98,12 +98,14 @@ final class FreeKitTests: XCTestCase {
 
     func testSettingsDefaultsAndPersistence() {
         let settings: [FreeSetting] = [
-            .toggle("Sound", key: "sound", default: true),
+            .toggle("Sound", key: "sound", default: true, footer: "Respects Silent Mode."),
             .choice("Speed", key: "speed", options: ["Chill", "Normal", "Fast"], default: "Normal"),
             .stepper("Lives", key: "lives", range: 1...9, default: 3),
             .slider("Volume", key: "volume", range: 0...1, default: 0.4),
             .slider("Balls", key: "balls", range: 2...100, step: 1, default: 20),
         ]
+        XCTAssertEqual(settings[0].footer, "Respects Silent Mode.")
+        XCTAssertNil(settings[1].footer)
         let reader = FreeSettingsReader(modeID: "arcade", settings: settings, store: store)
 
         XCTAssertTrue(reader.bool("sound"))
@@ -127,6 +129,124 @@ final class FreeKitTests: XCTestCase {
         // Invalid choice falls back to default
         store.setString("Invalid", key: "speed", modeID: "arcade")
         XCTAssertEqual(reader.string("speed"), "Normal")
+    }
+
+    // MARK: - Global settings persistence, migration, menu and notifications
+
+    func testGlobalSettingsDefaultsPersistenceAndIsolationFromModeSettings() {
+        let globalSettings: [FreeSetting] = [
+            .toggle("Sound", key: "sound", default: true),
+            .choice("Theme", key: "theme", options: ["Calm", "Lively"], default: "Calm"),
+            .stepper("Volume", key: "volume", range: 1...5, default: 3),
+            .slider("Intensity", key: "intensity", range: 0...1, step: 0.25, default: 0.5),
+        ]
+        let modeSettings: [FreeSetting] = [
+            .toggle("Sound", key: "sound", default: true),
+        ]
+
+        let globalReader = FreeSettingsReader(scope: .global, settings: globalSettings, store: store)
+        let modeReader = FreeSettingsReader(modeID: "classic", settings: modeSettings, store: store)
+
+        XCTAssertTrue(globalReader.bool("sound"))
+        XCTAssertEqual(globalReader.string("theme"), "Calm")
+        XCTAssertEqual(globalReader.int("volume"), 3)
+        XCTAssertEqual(globalReader.double("intensity"), 0.5, accuracy: 1e-6)
+
+        store.setBool(false, key: "sound", scope: .global)
+        store.setString("Lively", key: "theme", scope: .global)
+        store.setInt(99, key: "volume", scope: .global)
+        store.setDouble(0.8, key: "intensity", scope: .global)
+
+        XCTAssertFalse(globalReader.bool("sound"))
+        XCTAssertTrue(modeReader.bool("sound"), "Global settings must not collide with per-mode settings")
+        XCTAssertEqual(globalReader.string("theme"), "Lively")
+        XCTAssertEqual(globalReader.int("volume"), 5)
+        XCTAssertEqual(globalReader.double("intensity"), 0.75, accuracy: 1e-6)
+    }
+
+    func testGlobalStorageMigrationCopiesOnceAndDoesNotOverwrite() {
+        defaults.set(false, forKey: "legacy.globalSound")
+        defaults.set("Lively", forKey: "legacy.globalStyle")
+        defaults.set(4, forKey: "legacy.globalLevel")
+        defaults.set(0.6, forKey: "legacy.globalScale")
+
+        let migration = FreeStorageMigration(store: store)
+        migration.migrateGlobalBool(fromLegacyKey: "legacy.globalSound", settingKey: "sound")
+        migration.migrateGlobalString(fromLegacyKey: "legacy.globalStyle", settingKey: "style")
+        migration.migrateGlobalInt(fromLegacyKey: "legacy.globalLevel", settingKey: "level")
+        migration.migrateGlobalDouble(fromLegacyKey: "legacy.globalScale", settingKey: "scale")
+
+        XCTAssertNil(defaults.object(forKey: "legacy.globalSound"))
+        XCTAssertNil(defaults.object(forKey: "legacy.globalStyle"))
+        XCTAssertNil(defaults.object(forKey: "legacy.globalLevel"))
+        XCTAssertNil(defaults.object(forKey: "legacy.globalScale"))
+
+        let reader = FreeSettingsReader(
+            scope: .global,
+            settings: [
+                .toggle("Sound", key: "sound", default: true),
+                .choice("Style", key: "style", options: ["Calm", "Lively"], default: "Calm"),
+                .stepper("Level", key: "level", range: 1...5, default: 1),
+                .slider("Scale", key: "scale", range: 0...1, default: 0.5),
+            ],
+            store: store
+        )
+        XCTAssertFalse(reader.bool("sound"))
+        XCTAssertEqual(reader.string("style"), "Lively")
+        XCTAssertEqual(reader.int("level"), 4)
+        XCTAssertEqual(reader.double("scale"), 0.6, accuracy: 1e-6)
+
+        // Running migration again must never overwrite existing FreeKit values.
+        defaults.set(true, forKey: "legacy.globalSound")
+        migration.migrateGlobalBool(fromLegacyKey: "legacy.globalSound", settingKey: "sound")
+        XCTAssertFalse(reader.bool("sound"))
+    }
+
+    func testHostProvidesGlobalSettingsToModesAndNotifiesChanges() {
+        final class ObserverMode: FreeGameMode {
+            static let id = "observer"
+            let title = "Observer"
+            var capturedContext: FreeModeContext?
+            var changedGlobalKeys: [String] = []
+            func makeGameView(context: FreeModeContext) -> UIView {
+                capturedContext = context
+                return UIView()
+            }
+            func begin() {}
+            func globalSettingDidChange(key: String, context: FreeModeContext) {
+                changedGlobalKeys.append(key)
+            }
+        }
+
+        final class GlobalSettingsGame: FreeGame {
+            let name = "GlobalTest"
+            let about = "Test"
+            let modes: [any FreeGameMode]
+            let settings: [FreeSetting] = [
+                .toggle("Sound", key: "sound", default: true),
+            ]
+            var changedKeys: [(String, Bool)] = []
+            init(modes: [any FreeGameMode]) { self.modes = modes }
+            func settingDidChange(key: String, settings: FreeSettingsReader) {
+                changedKeys.append((key, settings.bool(key)))
+            }
+        }
+
+        let mode = ObserverMode()
+        let game = GlobalSettingsGame(modes: [mode])
+        let host = FreeGameHostViewController(game: game, store: store)
+        host.loadViewIfNeeded()
+
+        XCTAssertEqual(mode.capturedContext?.globalSettings.bool("sound"), true)
+
+        store.setBool(false, key: "sound", scope: .global)
+        host.notifyGlobalSettingChanged(key: "sound")
+
+        XCTAssertEqual(mode.capturedContext?.globalSettings.bool("sound"), false)
+        XCTAssertEqual(game.changedKeys.count, 1)
+        XCTAssertEqual(game.changedKeys.first?.0, "sound")
+        XCTAssertEqual(game.changedKeys.first?.1, false)
+        XCTAssertEqual(mode.changedGlobalKeys, ["sound"])
     }
 
     // MARK: - Automatic StillKit -> FreeKit migration & custom migration

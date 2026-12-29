@@ -29,6 +29,11 @@ final class FreeSampleGame: FreeGame {
         SettingsMode(),
     ]
 
+    let settings: [FreeSetting] = [
+        .toggle("Sound effects", key: "sound", default: true,
+                footer: "Respects Silent Mode and plays alongside other audio."),
+    ]
+
     func makeSplash() -> FreeSplash {
         FreeSampleSplash.make()
     }

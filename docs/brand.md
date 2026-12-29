@@ -102,7 +102,7 @@ An 8-point rhythm with a 4-point half step: `s1` (4), `s2` (8), `s3` (12), `s4` 
   - `.celebrate()` — `.success` notification feedback for wins, high scores and finished levels.
   - `.warning()` — `.warning` notification feedback for invalid moves or low time.
   - Call `FreeHaptics.prepare()` when a drag or rapid interaction begins.
-- **Sound**: sound effects and music are welcome in games! Use `AVAudioSession` category `.ambient` so the Ring/Silent switch mutes audio and other audio keeps playing, and offer a sound toggle in the mode's settings.
+- **Sound**: sound effects and music are welcome in games! Use `AVAudioSession` category `.ambient` so the Ring/Silent switch mutes audio and other audio keeps playing, and offer a sound toggle in global (`FreeGame.settings`) or mode settings.
 
 ## Iconography
 
@@ -130,14 +130,15 @@ The shared shell is owned by `FreeGameHost` and provides one consistent menu acr
 
 1. **Header**: the app's logo in the navigation bar (with the app name set for VoiceOver) and a line or two about the app centred above the list.
 2. **Game modes**: every mode in order, the current one ticked, its actions as symbol buttons on its row (`.newGame` / `.clear`), and a settings button on each mode that declares settings.
-3. **How to play**: the current mode's and app's instructions, followed by FreeKit's localisable gesture notes.
-4. **Series section**: FreeKit's unremovable localisable promise ("100% free. No ads, no in-app purchases, no subscriptions, no accounts, no tracking."), privacy line (settings and progress stay on this device) and "More FreeKit games" row.
-5. **Footer**: the app's version and credits centred in footnote type.
+3. **Settings** (when `FreeGame.settings` is non-empty): a row pushing the game's global settings screen.
+4. **How to play**: the current mode's and app's instructions, followed by FreeKit's localisable gesture notes.
+5. **Series section**: FreeKit's unremovable localisable promise ("100% free. No ads, no in-app purchases, no subscriptions, no accounts, no tracking."), privacy line (settings and progress stay on this device) and "More FreeKit games" row.
+6. **Footer**: the app's version and credits centred in footnote type.
 
 All shared series copy lives in one localisable file in FreeKit (`Sources/FreeKit/Resources/en.lproj/Localizable.strings`).
 
 - **Undo**: modes that support undo get shake-to-undo automatically (with a fallback Undo button on the mode's menu row when Shake to Undo is off), VoiceOver Undo, and can also wire an on-screen button to `context.undo()`.
-- **Mode settings are declarative**: a mode lists its `[FreeSetting]` values (toggle, choice, stepper, slider) and the host builds the settings screen, applies changes live (no Save), and persists them on the device.
+- **Settings are declarative**: games (`FreeGame.settings`) and modes (`FreeGameMode.settings`) list `[FreeSetting]` values (toggle, choice, stepper, slider) and the host builds the settings screens, applies changes live (no Save), and persists them on the device.
 - **Nothing is forgotten**: the selected mode and all settings are saved locally in `UserDefaults`, never synced or sent anywhere. Legacy `StillKit.*` keys are migrated automatically.
 - **VoiceOver**: every interactive game piece and button gets an `accessibilityLabel`; the host exposes "Open menu", "Undo" (where supported) and magic tap.
 
