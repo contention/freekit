@@ -524,6 +524,45 @@ final class FreeKitTests: XCTestCase {
         XCTAssertEqual(logoFrame.midY, host.view.bounds.midY, accuracy: 0.5)
     }
 
+    // MARK: - Menu scrolling header
+
+    func testMenuPlacesLogoInScrollingHeaderAndHidesRootNavigationBar() {
+        let logo = UIView(frame: CGRect(x: 0, y: 0, width: 120, height: 28))
+        let menu = FreeMenu(
+            title: "SampleGame",
+            logo: logo,
+            about: "A tiny space to play.",
+            sections: [FreeMenu.Section("Modes", items: [.text("Classic")])],
+            footer: ["SampleGame 1.0"]
+        )
+
+        let root = FreeMenuViewController(menu: menu)
+        let navigation = UINavigationController(rootViewController: root)
+        navigation.delegate = root
+        navigation.isNavigationBarHidden = true
+        root.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        root.view.setNeedsLayout()
+        root.view.layoutIfNeeded()
+
+        XCTAssertNil(root.navigationItem.titleView, "Logo should scroll with content rather than stay pinned in the navigation bar")
+        XCTAssertEqual(root.title, "SampleGame", "Menu title stays set for the back button on pushed settings screens")
+        XCTAssertTrue(logo.isDescendant(of: root.collectionView), "Logo should be hosted inside the scrolling collection view header")
+
+        let header = root.collectionView.supplementaryView(
+            forElementKind: FreeMenuViewController.headerKind,
+            at: IndexPath(item: 0, section: 0)
+        )
+        XCTAssertTrue(header is FreeMenuHeaderView)
+        XCTAssertTrue(logo.isDescendant(of: header!), "Logo should live inside FreeMenuHeaderView")
+
+        let settings = UIViewController()
+        root.navigationController(navigation, willShow: settings, animated: false)
+        XCTAssertFalse(navigation.isNavigationBarHidden, "Pushed settings screens should show the navigation bar")
+
+        root.navigationController(navigation, willShow: root, animated: false)
+        XCTAssertTrue(navigation.isNavigationBarHidden, "Returning to the root menu should hide the navigation bar again")
+    }
+
     // MARK: - Helpers
 
     private func relativeLuminance(_ color: UIColor) -> Double {

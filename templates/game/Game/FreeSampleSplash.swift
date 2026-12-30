@@ -1,7 +1,7 @@
 import UIKit
 import FreeKit
 
-/// Builds the cold-launch splash and the menu navigation bar logo.
+/// Builds the cold-launch splash and the series menu header logo.
 @MainActor
 enum FreeSampleSplash {
     /// Creates a playful ring containing a coral pebble. The pebble carries over into the
@@ -12,7 +12,7 @@ enum FreeSampleSplash {
     }
 }
 
-/// App mark used on both the splash (88pt) and the series menu's navigation bar (24pt).
+/// App mark used on both the splash (88pt) and the series menu's scrolling header (24pt).
 @MainActor
 final class FreeSampleLogoView: UIView {
     private let markSize: CGFloat

@@ -128,7 +128,7 @@ A game stage belongs to the game. Modes may be minimal and distraction-free, or 
 
 The shared shell is owned by `FreeGameHost` and provides one consistent menu across every app, opened by **a two-finger tap** (and optionally from a visible on-screen button calling `context.openMenu()` for younger kids):
 
-1. **Header**: the app's logo in the navigation bar (with the app name set for VoiceOver) and a line or two about the app centred above the list.
+1. **Header**: the app's logo (or rounded title, with the app name set for VoiceOver) and a line or two about the app centred above the list, scrolling away with the menu.
 2. **Game modes**: every mode in order, the current one ticked, its actions as symbol buttons on its row (`.newGame` / `.clear`), and a settings button on each mode that declares settings.
 3. **Settings** (when `FreeGame.settings` is non-empty): a row pushing the game's global settings screen.
 4. **How to play**: the current mode's and app's instructions, followed by FreeKit's localisable gesture notes.

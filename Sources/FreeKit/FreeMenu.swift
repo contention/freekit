@@ -3,10 +3,11 @@ import UIKit
 // MARK: - The menu
 //
 // FreeKit provides one shared menu across every game, opened by a two-finger tap (or an
-// optional on-screen button calling `context.openMenu()`): the app's logo in the navigation
-// bar, a line about the app, an inset-grouped list (game modes, the current one with its
-// actions on its row, each with its settings if it has any, how to play, and the FreeKit
-// promise section), and the version and credits at the foot. See docs/uikit.md.
+// optional on-screen button calling `context.openMenu()`): a scrolling header with the
+// app's logo (or rounded title) and a line about the app, an inset-grouped list (game
+// modes, the current one with its actions on its row, each with its settings if it has
+// any, how to play, and the FreeKit promise section), and the version and credits at the
+// foot. See docs/uikit.md.
 
 /// The series menu, built and presented internally by `FreeGameHost`.
 ///
@@ -14,9 +15,10 @@ import UIKit
 /// Choosing a row closes the menu first and runs the row's action once it has gone, so the
 /// action's effect (a new mode, a cleared board) is seen rather than hidden behind the sheet.
 struct FreeMenu {
-    /// The app's name. VoiceOver reads it as the menu's title; the logo is shown instead.
+    /// The app's name. Used for VoiceOver, the back button on pushed settings screens, and
+    /// as the scrolling header title when `logo` is `nil`.
     var title: String
-    /// Shown in the navigation bar in place of the title, about 24pt tall.
+    /// Shown at the top of the menu's scrolling header (about 24pt tall).
     var logo: UIView?
     /// A line or two about the app, centred above the list.
     var about: String?
@@ -113,6 +115,8 @@ struct FreeMenu {
         guard presenter.presentedViewController == nil else { return false }
         let root = FreeMenuViewController(menu: self)
         let navigation = UINavigationController(rootViewController: root)
+        navigation.delegate = root
+        navigation.isNavigationBarHidden = true
         if let sheet = navigation.sheetPresentationController {
             sheet.detents = [.large()]
             sheet.prefersGrabberVisible = true
@@ -144,16 +148,16 @@ extension Notification.Name {
 
 @MainActor
 final class FreeMenuViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate,
-    UIAdaptivePresentationControllerDelegate {
-    private static let aboutKind = "FreeMenu.about"
+    UINavigationControllerDelegate, UIAdaptivePresentationControllerDelegate {
+    static let headerKind = "FreeMenu.header"
     private static let creditsKind = "FreeMenu.credits"
 
     private let menu: FreeMenu
     private let sections: [FreeMenu.Section]
-    private var collectionView: UICollectionView!
+    private(set) var collectionView: UICollectionView!
     private var cellRegistration: UICollectionView.CellRegistration<UICollectionViewListCell, FreeMenu.Item>!
     private var headerRegistration: UICollectionView.SupplementaryRegistration<UICollectionViewListCell>!
-    private var aboutRegistration: UICollectionView.SupplementaryRegistration<FreeMenuTextView>!
+    private var menuHeaderRegistration: UICollectionView.SupplementaryRegistration<FreeMenuHeaderView>!
     private var creditsRegistration: UICollectionView.SupplementaryRegistration<FreeMenuTextView>!
 
     init(menu: FreeMenu) {
@@ -170,9 +174,6 @@ final class FreeMenuViewController: UIViewController, UICollectionViewDataSource
         super.viewDidLoad()
         view.backgroundColor = Free.groupedBackground
         title = menu.title
-        if let logo = menu.logo {
-            navigationItem.titleView = logo
-        }
 
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: makeLayout())
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -192,9 +193,7 @@ final class FreeMenuViewController: UIViewController, UICollectionViewDataSource
         let configuration = UICollectionViewCompositionalLayoutConfiguration()
         var boundaries: [NSCollectionLayoutBoundarySupplementaryItem] = []
         let estimated = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(60))
-        if menu.about != nil {
-            boundaries.append(.init(layoutSize: estimated, elementKind: Self.aboutKind, alignment: .top))
-        }
+        boundaries.append(.init(layoutSize: estimated, elementKind: Self.headerKind, alignment: .top))
         if !menu.footer.isEmpty {
             boundaries.append(.init(layoutSize: estimated, elementKind: Self.creditsKind, alignment: .bottom))
         }
@@ -323,11 +322,11 @@ final class FreeMenuViewController: UIViewController, UICollectionViewDataSource
             header.contentConfiguration = content
         }
 
-        let about = menu.about ?? ""
-        aboutRegistration = .init(elementKind: Self.aboutKind) { view, _, _ in
-            view.configure(text: about, style: .subheadline, color: Free.label,
-                           insets: UIEdgeInsets(top: FreeSpace.s3, left: FreeSpace.s5,
-                                                bottom: FreeSpace.s1, right: FreeSpace.s5))
+        let menuLogo = menu.logo
+        let menuTitle = menu.title
+        let about = menu.about
+        menuHeaderRegistration = .init(elementKind: Self.headerKind) { view, _, _ in
+            view.configure(logo: menuLogo, title: menuTitle, about: about)
         }
         let credits = menu.footer.joined(separator: "\n")
         creditsRegistration = .init(elementKind: Self.creditsKind) { view, _, _ in
@@ -353,8 +352,8 @@ final class FreeMenuViewController: UIViewController, UICollectionViewDataSource
     func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String,
                         at indexPath: IndexPath) -> UICollectionReusableView {
         switch kind {
-        case Self.aboutKind:
-            collectionView.dequeueConfiguredReusableSupplementary(using: aboutRegistration, for: indexPath)
+        case Self.headerKind:
+            collectionView.dequeueConfiguredReusableSupplementary(using: menuHeaderRegistration, for: indexPath)
         case Self.creditsKind:
             collectionView.dequeueConfiguredReusableSupplementary(using: creditsRegistration, for: indexPath)
         default:
@@ -428,6 +427,24 @@ final class FreeMenuViewController: UIViewController, UICollectionViewDataSource
             settings.title = title
         }
         navigationController?.pushViewController(settings, animated: true)
+    }
+
+    func navigationController(_ navigationController: UINavigationController,
+                              willShow viewController: UIViewController,
+                              animated: Bool) {
+        let shouldHide = viewController === self
+        if navigationController.isNavigationBarHidden != shouldHide {
+            navigationController.setNavigationBarHidden(shouldHide, animated: animated)
+        }
+    }
+
+    func navigationController(_ navigationController: UINavigationController,
+                              didShow viewController: UIViewController,
+                              animated: Bool) {
+        let shouldHide = viewController === self
+        if navigationController.isNavigationBarHidden != shouldHide {
+            navigationController.setNavigationBarHidden(shouldHide, animated: false)
+        }
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -522,7 +539,122 @@ final class FreeMenuChoiceAccessory: UIView {
     override var intrinsicContentSize: CGSize { frame.size }
 }
 
-/// Centred text above or below the menu's list. A text view rather than a label, so links in
+/// Scrolling header at the top of the menu: the app's logo (or rounded title when no logo
+/// is supplied) above the optional `about` text, so the whole header scrolls away cleanly
+/// with the list.
+final class FreeMenuHeaderView: UICollectionReusableView {
+    private let stack = UIStackView()
+    private let logoContainer = UIView()
+    private let titleLabel = UILabel()
+    private let aboutTextView = UITextView()
+    private var logoFallbackConstraints: [NSLayoutConstraint] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+
+        stack.axis = .vertical
+        stack.alignment = .fill
+        stack.spacing = FreeSpace.s3
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        logoContainer.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(logoContainer)
+
+        titleLabel.font = FreeFont.rounded(.title2, weight: .semibold)
+        titleLabel.textColor = Free.label
+        titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.accessibilityTraits = .header
+        stack.addArrangedSubview(titleLabel)
+
+        aboutTextView.isEditable = false
+        aboutTextView.isScrollEnabled = false
+        aboutTextView.backgroundColor = .clear
+        aboutTextView.textContainerInset = .zero
+        aboutTextView.textContainer.lineFragmentPadding = 0
+        aboutTextView.adjustsFontForContentSizeCategory = true
+        stack.addArrangedSubview(aboutTextView)
+
+        NSLayoutConstraint.activate([
+            // Breathing room below the sheet grabber.
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: FreeSpace.s6),
+            stack.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: FreeSpace.s5),
+            stack.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -FreeSpace.s5),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -FreeSpace.s1),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func configure(logo: UIView?, title: String, about: String?) {
+        if let logo {
+            titleLabel.isHidden = true
+            logoContainer.isHidden = false
+            if logo.superview !== logoContainer {
+                NSLayoutConstraint.deactivate(logoFallbackConstraints)
+                logoFallbackConstraints.removeAll()
+                logoContainer.subviews.forEach { $0.removeFromSuperview() }
+                logo.removeFromSuperview()
+
+                let initialSize = logo.bounds.size
+                logo.translatesAutoresizingMaskIntoConstraints = false
+                logo.setContentHuggingPriority(.required, for: .horizontal)
+                logo.setContentHuggingPriority(.required, for: .vertical)
+                logo.setContentCompressionResistancePriority(.required, for: .vertical)
+                logoContainer.addSubview(logo)
+                NSLayoutConstraint.activate([
+                    logo.centerXAnchor.constraint(equalTo: logoContainer.centerXAnchor),
+                    logo.topAnchor.constraint(equalTo: logoContainer.topAnchor),
+                    logo.bottomAnchor.constraint(equalTo: logoContainer.bottomAnchor),
+                    logo.leadingAnchor.constraint(greaterThanOrEqualTo: logoContainer.leadingAnchor),
+                    logo.trailingAnchor.constraint(lessThanOrEqualTo: logoContainer.trailingAnchor),
+                ])
+
+                let intrinsic = logo.intrinsicContentSize
+                if intrinsic.width == UIView.noIntrinsicMetric, initialSize.width > 0 {
+                    let width = logo.widthAnchor.constraint(equalToConstant: initialSize.width)
+                    width.priority = .defaultHigh
+                    logoFallbackConstraints.append(width)
+                }
+                if intrinsic.height == UIView.noIntrinsicMetric, initialSize.height > 0 {
+                    let height = logo.heightAnchor.constraint(equalToConstant: initialSize.height)
+                    height.priority = .defaultHigh
+                    logoFallbackConstraints.append(height)
+                }
+                NSLayoutConstraint.activate(logoFallbackConstraints)
+            }
+            if logo.isAccessibilityElement {
+                logoContainer.isAccessibilityElement = false
+                logoContainer.accessibilityLabel = nil
+                logoContainer.accessibilityTraits = []
+            } else {
+                logoContainer.isAccessibilityElement = true
+                logoContainer.accessibilityLabel = title
+                logoContainer.accessibilityTraits = .header
+            }
+        } else {
+            NSLayoutConstraint.deactivate(logoFallbackConstraints)
+            logoFallbackConstraints.removeAll()
+            logoContainer.subviews.forEach { $0.removeFromSuperview() }
+            logoContainer.isHidden = true
+            titleLabel.isHidden = false
+            titleLabel.text = title
+        }
+
+        if let about, !about.isEmpty {
+            aboutTextView.isHidden = false
+            FreeMenuTextView.applyFormattedText(about, style: .subheadline, color: Free.label, to: aboutTextView)
+        } else {
+            aboutTextView.isHidden = true
+            aboutTextView.attributedText = nil
+        }
+    }
+}
+
+/// Centred text below the menu's list. A text view rather than a label, so links in
 /// the credits can be tapped.
 final class FreeMenuTextView: UICollectionReusableView {
     private let textView = UITextView()
@@ -552,6 +684,14 @@ final class FreeMenuTextView: UICollectionReusableView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     func configure(text: String, style: UIFont.TextStyle, color: UIColor, insets: UIEdgeInsets) {
+        Self.applyFormattedText(text, style: style, color: color, to: textView)
+        edgeConstraints?.top.constant = insets.top
+        edgeConstraints?.leading.constant = insets.left
+        edgeConstraints?.trailing.constant = -insets.right
+        edgeConstraints?.bottom.constant = -insets.bottom
+    }
+
+    static func applyFormattedText(_ text: String, style: UIFont.TextStyle, color: UIColor, to textView: UITextView) {
         let font = UIFont.preferredFont(forTextStyle: style)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
@@ -563,10 +703,5 @@ final class FreeMenuTextView: UICollectionReusableView {
         string.addAttributes(attributes, range: NSRange(location: 0, length: string.length))
         textView.attributedText = string
         textView.linkTextAttributes = [.foregroundColor: Free.tint, .underlineStyle: NSUnderlineStyle.single.rawValue]
-
-        edgeConstraints?.top.constant = insets.top
-        edgeConstraints?.leading.constant = insets.left
-        edgeConstraints?.trailing.constant = -insets.right
-        edgeConstraints?.bottom.constant = -insets.bottom
     }
 }

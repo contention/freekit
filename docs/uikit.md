@@ -89,7 +89,7 @@ func migrateStorage(using migration: FreeStorageMigration) {
 
 The menu structure is consistent across the series and rebuilt fresh each time a two-finger tap (or `context.openMenu()`, VoiceOver action, or magic tap) opens it:
 
-1. Logo and title in the navigation bar, `about` centred above the list.
+1. Scrolling header with the app's logo (or rounded title) and `about` centred above the list.
 2. **Game mode** section: every mode in `modes` order, current mode checked, row actions on the current mode (including fallback Undo when Shake to Undo is off), and a settings gear on every mode with non-empty `settings`.
 3. **Settings** row (when `game.settings` is non-empty): pushes the app-wide settings screen for `FreeGame.settings`.
 4. **How to play** section: the current mode's `howToPlay`, the game's `howToPlay`, and FreeKit's localisable gesture notes.

@@ -14,7 +14,7 @@ public protocol FreeGame {
     /// and placed in the footer's version line.
     var name: String { get }
 
-    /// Optional logo shown in the series menu's navigation bar (about 24pt tall).
+    /// Optional logo shown in the series menu's scrolling header (about 24pt tall).
     var logo: UIView? { get }
 
     /// A line or two about the app, centred above the menu's list.
