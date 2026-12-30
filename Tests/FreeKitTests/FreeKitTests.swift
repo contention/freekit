@@ -526,7 +526,7 @@ final class FreeKitTests: XCTestCase {
 
     // MARK: - Menu scrolling header
 
-    func testMenuPlacesLogoInScrollingHeaderAndHidesRootNavigationBar() {
+    func testMenuPlacesLogoInScrollingHeaderAndHidesRootNavigationBar() throws {
         let logo = UIView(frame: CGRect(x: 0, y: 0, width: 120, height: 28))
         let menu = FreeMenu(
             title: "SampleGame",
@@ -548,12 +548,11 @@ final class FreeKitTests: XCTestCase {
         XCTAssertEqual(root.title, "SampleGame", "Menu title stays set for the back button on pushed settings screens")
         XCTAssertTrue(logo.isDescendant(of: root.collectionView), "Logo should be hosted inside the scrolling collection view header")
 
-        let header = root.collectionView.supplementaryView(
-            forElementKind: FreeMenuViewController.headerKind,
-            at: IndexPath(item: 0, section: 0)
+        let header = try XCTUnwrap(
+            root.collectionView.visibleSupplementaryViews(ofKind: FreeMenuViewController.headerKind).first
         )
         XCTAssertTrue(header is FreeMenuHeaderView)
-        XCTAssertTrue(logo.isDescendant(of: header!), "Logo should live inside FreeMenuHeaderView")
+        XCTAssertTrue(logo.isDescendant(of: header), "Logo should live inside FreeMenuHeaderView")
 
         let settings = UIViewController()
         root.navigationController(navigation, willShow: settings, animated: false)
