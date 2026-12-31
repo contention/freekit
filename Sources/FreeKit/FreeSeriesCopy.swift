@@ -15,6 +15,7 @@ enum FreeSeriesCopy {
     static var modesHeader: String { localized("shell.menu.modesHeader") }
     static var howToPlayHeader: String { localized("shell.menu.howToPlayHeader") }
     static var openMenu: String { localized("shell.action.openMenu") }
+    static var menu: String { localized("shell.action.menu") }
     static var undo: String { localized("shell.action.undo") }
     static var settings: String { localized("shell.action.settings") }
     static var newGame: String { localized("shell.action.newGame") }
@@ -23,6 +24,8 @@ enum FreeSeriesCopy {
 
     static var settingSoundTitle: String { localized("setting.sound.title") }
     static var settingSoundFooter: String { localized("setting.sound.footer") }
+    static var settingHapticsTitle: String { localized("setting.haptics.title") }
+    static var settingHapticsFooter: String { localized("setting.haptics.footer") }
     static var settingDynamicAnimationsTitle: String { localized("setting.dynamicAnimations.title") }
     static var settingDynamicAnimationsFooter: String { localized("setting.dynamicAnimations.footer") }
 

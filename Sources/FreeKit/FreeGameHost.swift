@@ -92,10 +92,19 @@ final class FreeGameHostViewController: UIViewController {
     private var currentGameView: UIView?
     private var modeContexts: [String: FreeModeContext] = [:]
     private lazy var globalSettingsReader = FreeSettingsReader(scope: .global, settings: game.settings, store: store)
+    private lazy var globalStateStore = FreeStateStore(scope: .global, defaults: store.defaults)
 
     private let gameContainer = FreeGameContainerView()
     private lazy var hintView = FreeHintView.pinned(to: view)
     private var undoView: FreeShakeToUndo?
+
+    // Lifecycle & idle-timer state
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var isHostVisible = false
+    private var isAppActive = true
+    private var isMenuPresented = false
+    private(set) var isModePaused = false
+    private(set) var appliedIdleTimerDisabled = false
 
     // Cold-launch splash state
     private var hasPlayedSplash = false
@@ -118,6 +127,14 @@ final class FreeGameHostViewController: UIViewController {
 
     deinit {
         splashTask?.cancel()
+        for observer in lifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if appliedIdleTimerDisabled {
+            Task { @MainActor in
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+        }
     }
 
     override var prefersStatusBarHidden: Bool {
@@ -162,10 +179,15 @@ final class FreeGameHostViewController: UIViewController {
 
         // Prepare the cold-launch splash over the mounted game view.
         installSplash()
+
+        // Drive automatic pause/resume and idle-timer restoration for the active mode.
+        installLifecycleObservers()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        isHostVisible = true
+        syncIdleTimer()
         guard !hasPlayedSplash else { return }
         hasPlayedSplash = true
         playSplash()
@@ -173,13 +195,82 @@ final class FreeGameHostViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        isHostVisible = false
+        syncIdleTimer()
         if isMovingFromParent || isBeingDismissed {
             splashTask?.cancel()
             splashTask = nil
             splashCarryOverlay?.removeFromSuperview()
             splashCarryOverlay = nil
             hintView.stop(animated: false)
+            isModePaused = false
             currentMode?.end()
+        }
+    }
+
+    private func installLifecycleObservers() {
+        let center = NotificationCenter.default
+        lifecycleObservers = [
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.handleAppWillResignActive() }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.handleAppDidBecomeActive() }
+            },
+            center.addObserver(forName: .freeMenuWillOpen, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.handleMenuWillOpen() }
+            },
+            center.addObserver(forName: .freeMenuDidClose, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.handleMenuDidClose() }
+            },
+        ]
+    }
+
+    func handleAppWillResignActive() {
+        isAppActive = false
+        syncModePauseState()
+        syncIdleTimer()
+    }
+
+    func handleAppDidBecomeActive() {
+        isAppActive = true
+        syncModePauseState()
+        syncIdleTimer()
+    }
+
+    func handleMenuWillOpen() {
+        isMenuPresented = true
+        syncModePauseState()
+        syncIdleTimer()
+    }
+
+    func handleMenuDidClose() {
+        isMenuPresented = false
+        syncModePauseState()
+        syncIdleTimer()
+    }
+
+    private func syncModePauseState() {
+        guard !isPlayingSplash, let mode = currentMode else { return }
+        let shouldPause = !isAppActive || isMenuPresented
+        if shouldPause && !isModePaused {
+            isModePaused = true
+            mode.pause()
+        } else if !shouldPause && isModePaused {
+            isModePaused = false
+            mode.resume()
+        }
+    }
+
+    func syncIdleTimer() {
+        let shouldKeepAwake = isHostVisible
+            && !isPlayingSplash
+            && isAppActive
+            && !isMenuPresented
+            && (currentMode?.keepsScreenAwake ?? false)
+        if shouldKeepAwake != appliedIdleTimerDisabled {
+            appliedIdleTimerDisabled = shouldKeepAwake
+            UIApplication.shared.isIdleTimerDisabled = shouldKeepAwake
         }
     }
 
@@ -202,11 +293,17 @@ final class FreeGameHostViewController: UIViewController {
             return existing
         }
         let reader = FreeSettingsReader(modeID: mode.modeID, settings: mode.settings, store: store)
+        let stateStore = FreeStateStore(scope: .mode(mode.modeID), defaults: store.defaults)
         let created = FreeModeContext(
             settings: reader,
             globalSettings: globalSettingsReader,
+            storage: stateStore,
+            globalStorage: globalStateStore,
             onDeferredEdgesChanged: { [weak self] in
                 self?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+            },
+            onIdleTimerChanged: { [weak self] in
+                self?.syncIdleTimer()
             },
             onOpenMenu: { [weak self] in
                 self?.openMenu() ?? false
@@ -224,10 +321,12 @@ final class FreeGameHostViewController: UIViewController {
     @discardableResult
     func prepareModeSwitch(to nextMode: any FreeGameMode) -> Bool {
         guard currentMode?.modeID != nextMode.modeID else { return false }
+        isModePaused = false
         currentMode?.end()
         store.selectedModeID = nextMode.modeID
         mountMode(nextMode)
         nextMode.begin()
+        syncIdleTimer()
         return true
     }
 
@@ -534,9 +633,12 @@ final class FreeGameHostViewController: UIViewController {
 
     func finishSplash() {
         isPlayingSplash = false
+        isModePaused = false
         guard let mode = currentMode, let gameView = currentGameView else { return }
         FreeGameViewAuditor.assertClean(viewTree: gameView, modeID: mode.modeID)
         mode.begin()
+        syncModePauseState()
+        syncIdleTimer()
         hintView.playGameHint(canUndo: mode.supportsUndo)
         UIAccessibility.post(notification: .screenChanged, argument: gameView)
     }

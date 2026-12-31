@@ -18,9 +18,7 @@ final class PlainMode: FreeGameMode {
     private var canvasView: PlainCanvasView?
 
     func makeGameView(context: FreeModeContext) -> UIView {
-        let view = PlainCanvasView(onOpenMenu: {
-            context.openMenu()
-        })
+        let view = PlainCanvasView(context: context)
         canvasView = view
         return view
     }
@@ -38,16 +36,14 @@ final class PlainMode: FreeGameMode {
 
 @MainActor
 private final class PlainCanvasView: UIView {
-    private static let palette: [UIColor] = [Free.coral, Free.sun, Free.mint, Free.ocean, Free.pieceStrong]
-
     let pebble = FreePebbleView(color: Free.coral)
     private let menuButton: UIButton
     private let pebbleDiameter: CGFloat = 60
     private var colorIndex = 0
     private var hasUserMoved = false
 
-    init(onOpenMenu: @escaping @MainActor () -> Void) {
-        menuButton = UIButton(configuration: Self.makeMenuButtonConfiguration())
+    init(context: FreeModeContext) {
+        menuButton = FreeShellButton.menu(context: context, style: .labeled())
 
         super.init(frame: .zero)
         backgroundColor = Free.canvas
@@ -73,51 +69,7 @@ private final class PlainCanvasView: UIView {
         addGestureRecognizer(canvasTap)
 
         // Optional on-screen menu button (helpful for younger kids alongside two-finger tap).
-        menuButton.translatesAutoresizingMaskIntoConstraints = false
-        menuButton.addAction(UIAction { _ in
-            FreeHaptics.touch()
-            onOpenMenu()
-        }, for: .primaryActionTriggered)
-        addSubview(menuButton)
-
-        NSLayoutConstraint.activate([
-            menuButton.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: FreeSpace.s2),
-            menuButton.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -FreeSpace.s4),
-            menuButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-        ])
-    }
-
-    private static func makeMenuButtonConfiguration() -> UIButton.Configuration {
-        var config: UIButton.Configuration
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            config = .glass()
-            config.baseForegroundColor = Free.label
-        } else {
-            config = .filled()
-            config.baseBackgroundColor = Free.tintSoft
-            config.baseForegroundColor = Free.onTintSoft
-        }
-        #else
-        config = .filled()
-        config.baseBackgroundColor = Free.tintSoft
-        config.baseForegroundColor = Free.onTintSoft
-        #endif
-        config.title = "Menu"
-        config.cornerStyle = .capsule
-        config.buttonSize = .medium
-        config.contentInsets = NSDirectionalEdgeInsets(
-            top: FreeSpace.s2,
-            leading: FreeSpace.s4,
-            bottom: FreeSpace.s2,
-            trailing: FreeSpace.s4
-        )
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = FreeFont.rounded(.subheadline, weight: .semibold)
-            return outgoing
-        }
-        return config
+        FreeShellButton.pin(menuButton, to: .topTrailing, in: self)
     }
 
     @available(*, unavailable)
@@ -154,8 +106,8 @@ private final class PlainCanvasView: UIView {
     }
 
     @objc private func handlePebbleTap() {
-        colorIndex = (colorIndex + 1) % Self.palette.count
-        let nextColor = Self.palette[colorIndex]
+        colorIndex = (colorIndex + 1) % Free.adaptivePlayPalette.count
+        let nextColor = Free.piece(colorIndex)
         FreeHaptics.pop()
         if UIAccessibility.isReduceMotionEnabled {
             FreeMotion.animate {

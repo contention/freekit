@@ -1,5 +1,53 @@
 import UIKit
 
+// MARK: - Adaptive play-colour choice
+
+/// User-selectable colour option built around FreeKit's adaptive five-colour play palette.
+///
+/// Pair with `FreeSetting.playColor(...)` and `FreeSettingsReader.playColor(_:)`.
+/// `.midnight` resolves to `Free.pieceStrong` (Midnight in light mode, Cloud in dark mode)
+/// and displays as `"Cloud"` in dark mode so settings copy always matches the canvas.
+public enum FreePlayColor: String, CaseIterable, Sendable {
+    case mix = "Mix"
+    case coral = "Coral"
+    case sun = "Sun"
+    case mint = "Mint"
+    case ocean = "Ocean"
+    case midnight = "Midnight"
+
+    /// The five single-colour options (excluding `.mix`).
+    public static let singleCases: [FreePlayColor] = [.coral, .sun, .mint, .ocean, .midnight]
+
+    /// The five adaptive FreeKit play colours (`Free.adaptivePlayPalette`).
+    public static var palette: [UIColor] { Free.adaptivePlayPalette }
+
+    /// The single colour represented by this option, or `nil` for `.mix`.
+    public var singleColor: UIColor? {
+        switch self {
+        case .mix:      nil
+        case .coral:    Free.coral
+        case .sun:      Free.sun
+        case .mint:     Free.mint
+        case .ocean:    Free.ocean
+        case .midnight: Free.pieceStrong
+        }
+    }
+
+    /// Accent colour for mode-level glows and guides not tied to a single piece.
+    /// Returns `singleColor` when a single hue is selected, or `fallback` in `.mix` mode.
+    public func accentColor(fallback: UIColor = Free.pieceMid) -> UIColor {
+        singleColor ?? fallback
+    }
+
+    /// Display title for settings lists, adapting `.midnight` to `"Cloud"` in dark mode.
+    public func displayName(for traits: UITraitCollection) -> String {
+        if self == .midnight, traits.userInterfaceStyle == .dark {
+            return "Cloud"
+        }
+        return rawValue
+    }
+}
+
 // MARK: - Declarative mode settings
 
 /// One configurable setting of a `FreeGameMode`.
@@ -44,6 +92,16 @@ public struct FreeSetting: Sendable {
         )
     }
 
+    /// Standard toggle for tactile `FreeHaptics`, with consistent series copy and footer.
+    public static func haptics(key: String = "haptics", default defaultValue: Bool = true) -> FreeSetting {
+        .toggle(
+            FreeSeriesCopy.settingHapticsTitle,
+            key: key,
+            default: defaultValue,
+            footer: FreeSeriesCopy.settingHapticsFooter
+        )
+    }
+
     /// Standard toggle for celebratory/dynamic animations, with consistent series copy and footer.
     public static func dynamicAnimations(key: String = "dynamicAnimations", default defaultValue: Bool = true) -> FreeSetting {
         .toggle(
@@ -51,6 +109,30 @@ public struct FreeSetting: Sendable {
             key: key,
             default: defaultValue,
             footer: FreeSeriesCopy.settingDynamicAnimationsFooter
+        )
+    }
+
+    /// Standard choice setting for picking from FreeKit's adaptive five-colour play palette
+    /// (with an optional `"Mix"` option). Automatically adapts `"Midnight"` to `"Cloud"` in
+    /// dark mode while keeping the persisted value stable.
+    public static func playColor(
+        _ title: String = "Colour",
+        key: String = "color",
+        includesMix: Bool = true,
+        default defaultValue: FreePlayColor = .mix,
+        footer: String? = nil
+    ) -> FreeSetting {
+        let cases = includesMix ? FreePlayColor.allCases : FreePlayColor.singleCases
+        let resolvedDefault = cases.contains(defaultValue) ? defaultValue : (cases.first ?? .coral)
+        return .choice(
+            title,
+            key: key,
+            options: cases.map(\.rawValue),
+            default: resolvedDefault.rawValue,
+            footer: footer,
+            optionLabel: { option, traits in
+                (FreePlayColor(rawValue: option) ?? resolvedDefault).displayName(for: traits)
+            }
         )
     }
 
@@ -347,6 +429,27 @@ public final class FreeSettingsReader {
         return store.double(for: setting, scope: scope)
     }
 
+    /// Reads a `FreeSetting.playColor(...)` value, falling back to `fallback`.
+    public func playColor(_ key: String = "color", default fallback: FreePlayColor = .mix) -> FreePlayColor {
+        FreePlayColor(rawValue: string(key)) ?? fallback
+    }
+
+    /// Convenience reader for `FreeSetting.soundEffects(key:)`.
+    public func isSoundEnabled(_ key: String = "sound") -> Bool {
+        bool(key)
+    }
+
+    /// Convenience reader for `FreeSetting.haptics(key:)`.
+    public func isHapticsEnabled(_ key: String = "haptics") -> Bool {
+        bool(key)
+    }
+
+    /// Convenience reader for `FreeSetting.dynamicAnimations(key:)` combined with
+    /// `!UIAccessibility.isReduceMotionEnabled`.
+    public func usesDynamicAnimations(_ key: String = "dynamicAnimations") -> Bool {
+        FreeMotion.allowsDynamicAnimations(enabled: bool(key))
+    }
+
     private func setting(for key: String) -> FreeSetting? {
         guard let setting = settingsByKey[key] else {
             assertionFailure("FreeKit: unknown setting key '\(key)' for \(scope.debugDescription)")
@@ -436,6 +539,34 @@ public struct FreeStorageMigration {
         migrateValue(fromLegacyKey: legacyKey, scope: .global, settingKey: settingKey) { defaults in
             (defaults.object(forKey: legacyKey) as? NSNumber)?.doubleValue
         }
+    }
+
+    /// Migrates a legacy `[Double]` two-element point into a mode's `FreeStateStore`.
+    public func migrateStatePoint(fromLegacyKey legacyKey: String, toMode modeID: String, stateKey: String) {
+        let destination = FreeStateStore.storageKey(scope: .mode(modeID), key: stateKey)
+        guard store.defaults.object(forKey: destination) == nil,
+              let pair = store.defaults.array(forKey: legacyKey) as? [Double],
+              pair.count == 2 else { return }
+        store.defaults.set(pair, forKey: destination)
+        store.defaults.removeObject(forKey: legacyKey)
+    }
+
+    /// Migrates a legacy integer (such as a best score or unlocked level) into a mode's `FreeStateStore`.
+    public func migrateStateInt(fromLegacyKey legacyKey: String, toMode modeID: String, stateKey: String) {
+        let destination = FreeStateStore.storageKey(scope: .mode(modeID), key: stateKey)
+        guard store.defaults.object(forKey: destination) == nil,
+              let value = (store.defaults.object(forKey: legacyKey) as? NSNumber)?.intValue else { return }
+        store.defaults.set(value, forKey: destination)
+        store.defaults.removeObject(forKey: legacyKey)
+    }
+
+    /// Migrates raw `Data` (such as a JSON-encoded board snapshot) into a mode's `FreeStateStore`.
+    public func migrateStateData(fromLegacyKey legacyKey: String, toMode modeID: String, stateKey: String) {
+        let destination = FreeStateStore.storageKey(scope: .mode(modeID), key: stateKey)
+        guard store.defaults.object(forKey: destination) == nil,
+              let data = store.defaults.data(forKey: legacyKey) else { return }
+        store.defaults.set(data, forKey: destination)
+        store.defaults.removeObject(forKey: legacyKey)
     }
 
     private func migrateValue(fromLegacyKey legacyKey: String, scope: FreeSettingsScope,

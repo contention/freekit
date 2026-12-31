@@ -64,12 +64,14 @@ Each mode conforms to `FreeGameMode`:
 
 - `static var id: String`: stable persistence key. Never change it after shipping.
 - `makeGameView(context:) -> UIView`: returns a full-screen `UIView` for the game stage. Modes can include gameplay controls (`UIButton`), HUDs, scoreboards, timers, visual effects, celebrations, sound effects, and may set `overrideUserInterfaceStyle` on the game view if the game art requires a fixed light or dark stage. Avoid embedding full app navigation chrome (`UINavigationBar` or `UITabBar`), which conflicts with `FreeGameHost` (debug builds assert against those).
-- `context.openMenu()` and `context.undo()`: optional hooks on `FreeModeContext` so games for younger kids can offer visible on-screen Menu or Undo buttons alongside two-finger tap and shake to undo.
+- `context.openMenu()` and `context.undo()`: optional hooks on `FreeModeContext` so games for younger kids can offer visible on-screen Menu or Undo buttons alongside two-finger tap and shake to undo. Use `FreeShellButton.menu(context:)` / `FreeShellButton.undo(context:)` (UIKit) or `FreeMenuButton` / `FreeUndoButton` (SwiftUI) for Liquid-Glass-aware corner buttons with 44pt+ targets and localised VoiceOver labels.
+- `context.storage` and `context.globalStorage` (`FreeStateStore`): scoped, device-local persistence for non-setting game state (high scores via `recordBest(_:forKey:)`, fastest times via `recordLowest(_:forKey:)`, primitives, `CGPoint`, and `Codable` board snapshots) namespaced cleanly under `FreeKit.state.*`.
 - `splashLanding(in:carriedFrame:) -> FreeSplashLanding?`: returns where the splash's carried element lands (`FreeSplashLanding(onto: view, in: gameView)` or `FreeSplashLanding(frame: rect, onArrival: ...)`). Return `nil` if nothing lands in this mode; the element fades with the rest of the splash.
 - `supportsUndo`, `canUndo`, `undo()`: declare undo capability and availability. The host wires device shake to `undo()`, teaches it in the game hint when Shake to Undo is on, adds an Undo row button (`arrow.uturn.backward`) when Shake to Undo is off, exposes Undo to VoiceOver, and powers `context.undo()`.
 - `actions: [FreeModeAction]`: symbol actions on the current mode's row (`.newGame` or `.clear`, both drawn as `arrow.clockwise`). Evaluated fresh each time the menu opens; omit any action with nothing to act on. Pass `FreeConfirmation` when confirming loses progress.
 - `settings: [FreeSetting]`: declarative settings (`.toggle`, `.choice`, `.stepper`, `.slider`). Pass `optionLabel` on `.choice` when display labels adapt to traits (such as light/dark colour names) while keeping stored option values stable. The host builds the inset-grouped settings screen, applies changes live with no Save button, persists them in `UserDefaults` on the device, and calls `settingDidChange(key:context:)`. Modes read values from `context.settings` (`bool`, `string`, `int`, `double`).
-- `begin()` and `end()`: lifecycle hooks called when a mode becomes active (after the splash on cold launch, or on mode switch) and when leaving a mode.
+- `begin()`, `pause()`, `resume()`, and `end()`: lifecycle hooks driven automatically by `FreeGameHost`. `pause()` fires when the series menu opens or the app resigns active; `resume()` fires once both the menu is closed and the app is active again (always paired 1-to-1 with `pause()`).
+- `keepsScreenAwake`: return `true` for mindful, breathing, or passive kinetic modes that shouldn't dim the display while active. `FreeGameHost` automatically restores the idle timer when switching modes, opening the menu, or backgrounding; call `context.setNeedsUpdateOfIdleTimer()` if it changes dynamically.
 - `deferredSystemGestureEdges`: return edges (such as `.bottom`) where a swipe should reach the game before system gestures.
 
 ### 4. One-time storage migration
@@ -142,19 +144,31 @@ Navigation bars, toolbars and tab bars float above content as glass, and Apple's
 
 ### Custom elements inside game views
 
-- Colours: build around `Free.coral`, `Free.sun`, `Free.mint`, `Free.ocean`, `Free.midnight` (`Free.playPalette`, `Free.piece(_:)` / `Free.onPiece(_:)`) on `Free.canvas`, or adaptive roles `Free.pieceStrong`, `Free.pieceMid`, `Free.pieceAmbient`.
-- Corners: `view.freeCorners(FreeRadius.lg)` (continuous).
+- Colours: build around `Free.coral`, `Free.sun`, `Free.mint`, `Free.ocean`, `Free.midnight` (`Free.playPalette`, `Free.adaptivePlayPalette`, `Free.piece(_:)` / `Free.onPiece(_:)` / `Free.pieceSymbol(_:)`) on `Free.canvas`, or adaptive roles `Free.pieceStrong`, `Free.pieceMid`, `Free.pieceAmbient`. Blend resolved colours cleanly with `UIColor.mixed(with:amount:)`.
+- Corners: `view.freeCorners(FreeRadius.lg)` (continuous), or `view.applyFreeConcentricCorners()` / `view.freeDisplayCornerRadius` for full-screen stages on iOS 26+.
 - Type: `FreeFont.rounded(.title2)`, `FreeFont.numeral()`. Set `adjustsFontForContentSizeCategory = true`.
-- Motion: `FreeMotion.animate { ... }` (smooth, optional `bounce:`) and `FreeMotion.pop { ... }` (playful bounce; crossfades under Reduce Motion).
-- Haptics & audio: `FreeHaptics.touch()`, `.snap()`, `.pop()`, `.tick()`, `.celebrate()`, `.warning()` (call `FreeHaptics.prepare()` on drag start) and `FreeAudio.shared` (procedural `.ambient` sound effects).
-- Menu lifecycle: observe `Notification.Name.freeMenuWillOpen` and `Notification.Name.freeMenuDidClose` to pause live timers or physics while the series menu sheet is open.
+- Motion: `FreeMotion.animate { ... }` (smooth, optional `bounce:`), `FreeMotion.pop { ... }` (playful bounce; crossfades under Reduce Motion), and `FreeMotion.allowsDynamicAnimations(enabled:)` (or `context.globalSettings.usesDynamicAnimations()`).
+- Haptics & audio: `FreeHaptics.touch()`, `.snap()`, `.pop()`, `.tick()`, `.celebrate()`, `.warning()` (`FreeHaptics.isEnabled`, call `FreeHaptics.prepare()` on drag start) and `FreeAudio.shared` (lock-free real-time `.ambient` synthesizer supporting puzzle/arcade voices, velocity-scaled physics impacts, pentatonic musical voices, `isEnabled`, `prepare(includePhysics:)`, `resetCooldowns()`, `stereoPan(forX:in:)`, and `registerClip(_:)`).
+- Menu lifecycle: observe `Notification.Name.freeMenuWillOpen` and `Notification.Name.freeMenuDidClose` to pause live timers, audio, or physics while the series menu sheet is open.
 - Accessibility: every interactive game piece and control gets an `accessibilityLabel`; pair colour with shape, icon or label so colour is never the only cue.
+
+### CoreGraphics & 60 fps canvas toolkit (`Canvas/`)
+
+Games rendered directly in CoreGraphics (`UIView.draw(_:)` + `CADisplayLink`) get zero-allocation, hardware-aware primitives under `Sources/FreeKit/Canvas/`:
+
+- **`FreeDisplayCutout`:** measured iPhone Dynamic Island and notch geometry (including Simulator support, future-island fallback, `.standIn(screenWidth:)` for iPad, `shapeRect`, `shapeCornerRadius`, and `path`), plus `UIView.applyFreeConcentricCorners()` and `freeDisplayCornerRadius`.
+- **`FreeArena`, `FreeObstacle`, `FreeRoundedBlock`:** 2D rounded-display wall bounds and solid (optionally moving/grippy) rounded-rect obstacles; `FreeDisplayCutout` conforms to `FreeObstacle` out of the box.
+- **`FreeGlow`:** cached radial `CGGradient` drawer resolving dynamic `UIColor`s per trait collection.
+- **`FreeImpactEffects`:** fixed-capacity, zero-allocation 60 fps particle pool for collision rings, directional edge-hugging wall ripple arcs, specular flashes, sparks, and multi-colour celebratory bursts (`drawUnder(in:)` / `drawOver(in:)`).
+- **`FreeDisplayLink`:** weak-proxy `@MainActor` `CADisplayLink` wrapper that avoids retain cycles and auto-invalidates on `deinit`.
+- **`FreeGravitySensor`:** orientation-aware, smoothed CoreMotion tilt-to-screen-gravity sampler (`start()`, `stop()`, `sample(in:)`).
 
 ### SwiftUI game stages and shared game UI
 
-Games written in SwiftUI (hosted via `UIHostingConfiguration` or `UIHostingController`) get first-class FreeKit tokens and reusable game-stage components out of the box:
+Games written in SwiftUI embed cleanly inside `FreeGameMode.makeGameView(context:)` using `FreeHostingView(rootView:)` (which manages `UIHostingController` child attachment/detachment automatically) and get first-class FreeKit tokens and reusable game-stage components out of the box:
 
-- **Tokens & gestures (`FreeSwiftUI.swift`):** `ShapeStyle` colours (`.freeCanvas`, `.freeStageSurface`, `.freeFill`, `.freeLabel`, `.freeLabelSecondary`, `.freeTint`, `.freeOnTint`, `.freeCoral`/`.freeSun`/`.freeMint`/`.freeOcean`/`.freeMidnight` with paired `.freeOn*`, `.freePiece(_:)`/`.freeOnPiece(_:)`), `FreeTypography`, `.freeNumeralFont()`, `FreeMotion.uiAnimation(reduceMotion:)`, `FreeMotion.popAnimation`, `.freeFadeIn(...)`, and `FreeOneFingerTap` / `.onFreeSingleFingerTap` (which coexists with FreeKit's two-finger menu tap).
+- **Hosting & shell buttons (`FreeHostingView.swift`, `FreeSwiftUI.swift`, `FreeShellButtons.swift`):** `FreeHostingView(rootView:backgroundColor:)`, `FreeMenuButton` / `FreeUndoButton` (SwiftUI) and `FreeShellButton.menu(context:)` / `.undo(context:)` / `.pin(_:to:in:)` (UIKit) — Liquid-Glass-aware corner buttons for younger players.
+- **Tokens & gestures (`FreeSwiftUI.swift`):** `ShapeStyle` colours (`.freeCanvas`, `.freeStageSurface`, `.freeFill`, `.freeLabel`, `.freeLabelSecondary`, `.freeTint`, `.freeOnTint`, `.freeCoral`/`.freeSun`/`.freeMint`/`.freeOcean`/`.freeMidnight` with paired `.freeOn*`, `.freePiece(_:)`/`.freeOnPiece(_:)`), `Free.pieceSymbol(_:)`, `FreeTypography`, `.freeNumeralFont()`, `FreeMotion.uiAnimation(reduceMotion:)`, `FreeMotion.popAnimation`, `.freeFadeIn(...)`, and `FreeOneFingerTap` / `.onFreeSingleFingerTap` (which coexists with FreeKit's two-finger menu tap).
 - **HUD primitives (`FreeGameHUD.swift`):** `FreeStatPebble`, `FreeComboPebble` (with `FreeComboHeatTheme` and optional grace segments), `FreeProgressBar` (plus `.bestChase(...)`), `FreeDeltaChip`, `FreeLevelBadge`, `FreePressureBadge` (`.timer`, `.moves`, `.custom`), `FreeTokenCoinView` / `FreeTokenCoinRow` / `FreeTokenCoinsPebble`, `FreeMilestoneBanner`, and `FreeChallengeCard`.
 - **End-of-run & stage cards (`FreeGameOverView.swift`, `FreeStageBanner.swift`, `FreeEffects.swift`):** `FreeGameOverView` (choreographed reveal, animated score count-up, Best gauge, `FreeRunStatTile` row, `FreeActionPill` with `FreeSheenSweepOverlay`, `FreeCrownEmblem` / `FreeMosaicEmblem`), `FreeStageCard` (celebration/alert full-stage card with `FreeCelebrationCanvas` / `FreeRadarCanvas`, `FreeHeroBonusChip`, `FreeStageFooterStrip`, `FreeStageBannerButton`), `FreeBackdropCanvas`, `FreeUrgencyRim`, `FreeFloatingCallout`, and `FreeCanvasPaths`.
-- **Standard settings (`FreeSetting.swift`):** `FreeSetting.soundEffects()` and `FreeSetting.dynamicAnimations()` provide consistent series wording and footers.
+- **Standard settings (`FreeSetting.swift`):** `FreeSetting.soundEffects()`, `FreeSetting.haptics()`, `FreeSetting.dynamicAnimations()`, and `FreeSetting.playColor(_:key:includesMix:default:)` (paired with `FreePlayColor` and `FreeSettingsReader.playColor(_:)` / `.isSoundEnabled()` / `.isHapticsEnabled()` / `.usesDynamicAnimations()`) provide consistent series wording, footers, and dark-mode Midnight/Cloud label adaptation.

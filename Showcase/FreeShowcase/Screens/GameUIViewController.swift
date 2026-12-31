@@ -131,6 +131,28 @@ private struct GameUICatalogueView: View {
                         }
                     }
 
+                    section("Shell buttons & colour-blind pieces") {
+                        HStack(spacing: 12) {
+                            FreeMenuButton(style: .compact) {}
+                            FreeMenuButton(style: .labeled()) {}
+                            FreeUndoButton(style: .compact) {}
+                            FreeUndoButton(style: .compact, isEnabled: false) {}
+                        }
+
+                        HStack(spacing: 10) {
+                            ForEach(0..<5, id: \.self) { index in
+                                RoundedRectangle(cornerRadius: FreeRadius.md, style: .continuous)
+                                    .fill(.freePiece(index))
+                                    .frame(width: 48, height: 48)
+                                    .overlay {
+                                        Image(systemName: Free.pieceSymbol(index))
+                                            .font(.system(size: 18, weight: .bold))
+                                            .foregroundStyle(.freeOnPiece(index))
+                                    }
+                            }
+                        }
+                    }
+
                     section("Procedural audio (FreeAudio)") {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 10) {
                             audioButton("Snap") { FreeAudio.shared.playSnap() }
@@ -141,6 +163,12 @@ private struct GameUICatalogueView: View {
                             audioButton("Level clear") { FreeAudio.shared.playLevelClear(level: 2) }
                             audioButton("Timer alert") { FreeAudio.shared.playTimerAlert() }
                             audioButton("Sparkle") { FreeAudio.shared.playSparkle() }
+                            audioButton("Ball clack") { FreeAudio.shared.playBallClack(speed: 14) }
+                            audioButton("Wall thud") { FreeAudio.shared.playWallThud(speed: 12) }
+                            audioButton("Bounce ping") { FreeAudio.shared.playBouncePing(bright: true, rallyCount: 3) }
+                            audioButton("Pop") { FreeAudio.shared.playPop(step: Int.random(in: 0..<8), total: 8) }
+                            audioButton("Scale note") { FreeAudio.shared.playScaleNote(noteIndex: Int.random(in: 0..<FreeAudio.pentatonicScaleCount)) }
+                            audioButton("Chord bloom") { FreeAudio.shared.playChordBloom(noteIndex: 5, level: 1.0) }
                         }
                     }
                 }

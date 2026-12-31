@@ -212,3 +212,131 @@ public extension View {
         }
     }
 }
+
+// MARK: - Kid-friendly on-screen shell buttons
+
+/// On-screen Menu button for SwiftUI game stages (helpful for younger players alongside
+/// two-finger tap). Adapts to iOS 26 Liquid Glass with a `Free.tintSoft` capsule fallback.
+public struct FreeMenuButton: View {
+    public let style: FreeShellButton.Style
+    public let action: () -> Void
+
+    public init(context: FreeModeContext, style: FreeShellButton.Style = .compact) {
+        self.style = style
+        self.action = { [weak context] in
+            FreeHaptics.touch()
+            context?.openMenu()
+        }
+    }
+
+    public init(style: FreeShellButton.Style = .compact, action: @escaping () -> Void) {
+        self.style = style
+        self.action = {
+            FreeHaptics.touch()
+            action()
+        }
+    }
+
+    public var body: some View {
+        FreeSwiftUIShellButton(
+            symbol: "line.3.horizontal",
+            defaultTitle: FreeSeriesCopy.menu,
+            accessibilityLabel: FreeSeriesCopy.openMenu,
+            style: style,
+            action: action
+        )
+    }
+}
+
+/// On-screen Undo button for SwiftUI game stages (helpful for younger players alongside
+/// shake to undo).
+public struct FreeUndoButton: View {
+    public let style: FreeShellButton.Style
+    public let isEnabled: Bool
+    public let action: () -> Void
+
+    public init(context: FreeModeContext, style: FreeShellButton.Style = .compact, isEnabled: Bool = true) {
+        self.style = style
+        self.isEnabled = isEnabled
+        self.action = { [weak context] in
+            if context?.undo() == true {
+                FreeHaptics.touch()
+            }
+        }
+    }
+
+    public init(style: FreeShellButton.Style = .compact, isEnabled: Bool = true, action: @escaping () -> Void) {
+        self.style = style
+        self.isEnabled = isEnabled
+        self.action = {
+            FreeHaptics.touch()
+            action()
+        }
+    }
+
+    public var body: some View {
+        FreeSwiftUIShellButton(
+            symbol: "arrow.uturn.backward",
+            defaultTitle: FreeSeriesCopy.undo,
+            accessibilityLabel: FreeSeriesCopy.undo,
+            style: style,
+            action: action
+        )
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.45)
+    }
+}
+
+private struct FreeSwiftUIShellButton: View {
+    let symbol: String
+    let defaultTitle: String
+    let accessibilityLabel: String
+    let style: FreeShellButton.Style
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            labelContent
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .modifier(FreeShellButtonChrome())
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    @ViewBuilder
+    private var labelContent: some View {
+        switch style {
+        case .compact:
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+        case .labeled(let customTitle):
+            Text(customTitle ?? defaultTitle)
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, FreeSpace.s4)
+        }
+    }
+}
+
+private struct FreeShellButtonChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content
+                .foregroundStyle(.freeLabel)
+                .glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            fallback(content)
+        }
+        #else
+        fallback(content)
+        #endif
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content
+            .foregroundStyle(.freeOnTintSoft)
+            .background(.freeTintSoft, in: .capsule)
+    }
+}

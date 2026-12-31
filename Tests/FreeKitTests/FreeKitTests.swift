@@ -1,3 +1,5 @@
+import AVFAudio
+import SwiftUI
 import XCTest
 import UIKit
 @testable import FreeKit
@@ -39,6 +41,7 @@ final class FreeKitTests: XCTestCase {
             "shell.menu.modesHeader",
             "shell.menu.howToPlayHeader",
             "shell.action.openMenu",
+            "shell.action.menu",
             "shell.action.undo",
             "shell.action.settings",
             "shell.action.newGame",
@@ -46,6 +49,8 @@ final class FreeKitTests: XCTestCase {
             "shell.action.cancel",
             "setting.sound.title",
             "setting.sound.footer",
+            "setting.haptics.title",
+            "setting.haptics.footer",
             "setting.dynamicAnimations.title",
             "setting.dynamicAnimations.footer",
         ]
@@ -618,6 +623,392 @@ final class FreeKitTests: XCTestCase {
 
         root.navigationController(navigation, willShow: root, animated: false)
         XCTAssertTrue(navigation.isNavigationBarHidden, "Returning to the root menu should hide the navigation bar again")
+    }
+
+    // MARK: - Colour mixing, FreePlayColor & setting readers
+
+    func testColorMixingClampsAndBlendsRGBAndGrayscale() {
+        let mid = UIColor.black.mixed(with: .white, amount: 0.5)
+        XCTAssertEqual(hexString(mid), "#808080")
+
+        let clampedLow = Free.coral.mixed(with: Free.ocean, amount: -2)
+        XCTAssertEqual(hexString(clampedLow), hexString(Free.coral))
+
+        let clampedHigh = Free.coral.mixed(with: Free.ocean, amount: 5)
+        XCTAssertEqual(hexString(clampedHigh), hexString(Free.ocean))
+    }
+
+    func testPlayColorSettingAdaptsMidnightLabelAndReadsTypedValue() {
+        XCTAssertEqual(Free.adaptivePlayPalette.count, 5)
+
+        let setting = FreeSetting.playColor("Ball colour", key: "ballColor")
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        XCTAssertEqual(setting.formattedChoiceOption("Mix", traits: dark), "Mix")
+        XCTAssertEqual(setting.formattedChoiceOption("Midnight", traits: light), "Midnight")
+        XCTAssertEqual(setting.formattedChoiceOption("Midnight", traits: dark), "Cloud")
+
+        let reader = FreeSettingsReader(
+            modeID: "playColorTest",
+            settings: [setting, .soundEffects(), .dynamicAnimations()],
+            store: store
+        )
+        XCTAssertEqual(reader.playColor("ballColor"), .mix)
+        XCTAssertNil(FreePlayColor.mix.singleColor)
+        XCTAssertNotNil(FreePlayColor.coral.singleColor)
+        XCTAssertTrue(reader.isSoundEnabled())
+        XCTAssertEqual(reader.usesDynamicAnimations(), FreeMotion.allowsDynamicAnimations(enabled: true))
+
+        store.setString("Midnight", key: "ballColor", modeID: "playColorTest")
+        XCTAssertEqual(reader.playColor("ballColor"), .midnight)
+        XCTAssertEqual(FreePlayColor.midnight.accentColor(), Free.pieceStrong)
+    }
+
+    // MARK: - Display cutout, arena & obstacles
+
+    func testDisplayCutoutLookupAndFallback() {
+        let island = FreeDisplayCutout.resolve(modelIdentifier: "iPhone17,1", screenWidth: 402, safeAreaTop: 62)
+        XCTAssertNotNil(island)
+        XCTAssertTrue(island?.isIsland == true)
+        XCTAssertEqual(island?.shapeRect.midX ?? 0, 201, accuracy: 0.01)
+
+        let notch = FreeDisplayCutout.resolve(modelIdentifier: "iPhone14,5", screenWidth: 390, safeAreaTop: 47)
+        XCTAssertNotNil(notch)
+        XCTAssertTrue(notch?.isIsland == false)
+
+        let futureIsland = FreeDisplayCutout.resolve(modelIdentifier: "iPhone99,1", screenWidth: 410, safeAreaTop: 62)
+        XCTAssertNotNil(futureIsland)
+        XCTAssertTrue(futureIsland?.isIsland == true)
+
+        let homeButton = FreeDisplayCutout.resolve(modelIdentifier: "iPhone14,6", screenWidth: 375, safeAreaTop: 20)
+        XCTAssertNil(homeButton)
+
+        let standIn = FreeDisplayCutout.standIn(screenWidth: 820)
+        XCTAssertTrue(standIn.isIsland)
+        XCTAssertEqual(standIn.shapeRect.midX, 410, accuracy: 0.01)
+    }
+
+    func testArenaAndRoundedBlockContacts() {
+        let cutout = FreeDisplayCutout.standIn(screenWidth: 390)
+        let arena = FreeArena(rect: CGRect(x: 0, y: 0, width: 390, height: 844), cornerRadius: 50, obstacles: [cutout])
+
+        // Ball clearly inside the screen has no wall contact.
+        XCTAssertNil(arena.contact(forBallAt: CGPoint(x: 195, y: 400), radius: 12))
+
+        // Ball crossing the right edge is pushed back with an outward +X normal.
+        let rightHit = arena.contact(forBallAt: CGPoint(x: 386, y: 400), radius: 12)
+        XCTAssertNotNil(rightHit)
+        XCTAssertEqual(rightHit?.position.x ?? 0, 378, accuracy: 0.01)
+        XCTAssertEqual(rightHit?.normal.x ?? 0, 1, accuracy: 0.01)
+
+        // Ball overlapping a moving paddle inherits its velocity and grip.
+        let paddle = FreeRoundedBlock(
+            rect: CGRect(x: 120, y: 700, width: 150, height: 36),
+            cornerRadius: 18,
+            closedSide: nil,
+            velocity: CGPoint(x: 6, y: 0),
+            grip: 0.3
+        )
+        let hit = paddle.contact(forBallAt: CGPoint(x: 195, y: 695), radius: 12)
+        XCTAssertNotNil(hit)
+        XCTAssertEqual(hit?.surfaceVelocity.x ?? 0, 6, accuracy: 0.01)
+        XCTAssertEqual(hit?.grip ?? 0, 0.3, accuracy: 0.01)
+
+        // Ball directly inside the cutout is never pushed upward through the closed top side.
+        let trapped = cutout.contact(forBallAt: CGPoint(x: cutout.rect.midX, y: cutout.rect.midY), radius: 12)
+        XCTAssertNotNil(trapped)
+        XCTAssertGreaterThanOrEqual(trapped?.position.y ?? 0, cutout.rect.maxY)
+    }
+
+    // MARK: - CoreGraphics effects, glow & gravity projection
+
+    func testImpactEffectsLifecycleAndDrawing() {
+        let effects = FreeImpactEffects()
+        XCTAssertTrue(effects.isEmpty)
+
+        effects.spawnBallCollision(
+            at: CGPoint(x: 80, y: 80),
+            normal: CGPoint(x: 1, y: 0),
+            speed: 14,
+            colorA: Free.coral,
+            colorB: Free.ocean
+        )
+        effects.spawnWallImpact(
+            at: CGPoint(x: 10, y: 80),
+            normal: CGPoint(x: -1, y: 0),
+            speed: 14,
+            color: Free.mint,
+            isObstacle: false
+        )
+        effects.spawnBurst(at: CGPoint(x: 100, y: 100), maxRadius: 60, sparkCount: 12)
+        XCTAssertFalse(effects.isEmpty)
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 200))
+        _ = renderer.image { ctx in
+            FreeGlow.draw(in: ctx.cgContext, at: CGPoint(x: 100, y: 100), radius: 40, alpha: 0.25, color: Free.sun)
+            effects.drawUnder(in: ctx.cgContext)
+            effects.drawOver(in: ctx.cgContext)
+        }
+
+        for _ in 0..<120 {
+            effects.update(dt: 1.0 / 60.0)
+        }
+        XCTAssertTrue(effects.isEmpty)
+
+        effects.spawnRing(at: .zero, startRadius: 4, endRadius: 20, lineWidth: 2, color: Free.coral, alpha: 0.5, duration: 0.5)
+        XCTAssertFalse(effects.isEmpty)
+        effects.clear()
+        XCTAssertTrue(effects.isEmpty)
+    }
+
+    func testGravitySensorOrientationProjection() {
+        let portrait = FreeGravitySensor.project(gravityX: 0, gravityY: -1, orientation: .portrait, scale: 2, tiltDamping: 0)
+        XCTAssertEqual(portrait.x, 0, accuracy: 1e-6)
+        XCTAssertEqual(portrait.y, 2, accuracy: 1e-6)
+
+        let landscapeLeft = FreeGravitySensor.project(gravityX: 1, gravityY: 0, orientation: .landscapeLeft, scale: 2, tiltDamping: 0)
+        XCTAssertEqual(landscapeLeft.x, 0, accuracy: 1e-6)
+        XCTAssertEqual(landscapeLeft.y, 2, accuracy: 1e-6)
+
+        let zero = FreeGravitySensor.project(gravityX: 0, gravityY: 0, orientation: .portrait)
+        XCTAssertEqual(zero, .zero)
+    }
+
+    // MARK: - Real-time audio mixer DSP & helpers
+
+    func testAudioStereoPanAndMixerRender() {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+        XCTAssertEqual(FreeAudio.stereoPan(forX: 200, in: bounds), 0, accuracy: 1e-5)
+        XCTAssertEqual(FreeAudio.stereoPan(forX: 0, in: bounds), -0.65, accuracy: 1e-5)
+        XCTAssertEqual(FreeAudio.stereoPan(forX: 400, in: bounds), 0.65, accuracy: 1e-5)
+
+        // Render a delayed mono clip through FreeAudioMixerState directly (no hardware needed).
+        let clip = FreeAudioClipBuffer(mono: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5])
+        let mixer = FreeAudioMixerState(initialClips: [clip])
+        mixer.push(FreeAudioVoiceCommand(clipIndex: 0, gainL: 0.5, gainR: 1.0, rate: 1.0, delayFrames: 2))
+
+        let frames = 16
+        var left = [Float](repeating: 0, count: frames)
+        var right = [Float](repeating: 0, count: frames)
+
+        left.withUnsafeMutableBufferPointer { lBuf in
+            right.withUnsafeMutableBufferPointer { rBuf in
+                let abl = AudioBufferList.allocate(maximumBuffers: 2)
+                defer { free(abl.unsafeMutablePointer) }
+                abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * MemoryLayout<Float>.size), mData: lBuf.baseAddress)
+                abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * MemoryLayout<Float>.size), mData: rBuf.baseAddress)
+                mixer.render(frameCount: frames, into: abl.unsafeMutablePointer)
+            }
+        }
+
+        XCTAssertEqual(left[0], 0, accuracy: 1e-6)
+        XCTAssertEqual(left[1], 0, accuracy: 1e-6)
+        XCTAssertEqual(left[2], 0.25, accuracy: 1e-5)
+        XCTAssertEqual(right[2], 0.50, accuracy: 1e-5)
+        XCTAssertEqual(left[10], 0, accuracy: 1e-6)
+
+        // Test live clip appending and clearing.
+        let appended = mixer.appendClip(FreeAudioClipBuffer(mono: [0.4, 0.4, 0.4, 0.4]))
+        XCTAssertEqual(appended, 1)
+        mixer.clearAll()
+    }
+
+    // MARK: - Haptics setting, piece symbols, state store, hosting, shell buttons & lifecycle
+
+    func testHapticsSettingToggleAndPieceSymbols() {
+        let hapticsSetting = FreeSetting.haptics()
+        XCTAssertEqual(hapticsSetting.key, "haptics")
+        XCTAssertNotNil(hapticsSetting.footer)
+
+        let reader = FreeSettingsReader(scope: .global, settings: [hapticsSetting], store: store)
+        XCTAssertTrue(reader.isHapticsEnabled())
+        store.setBool(false, key: "haptics", scope: .global)
+        XCTAssertFalse(reader.isHapticsEnabled())
+
+        let previous = FreeHaptics.isEnabled
+        defer { FreeHaptics.isEnabled = previous }
+        FreeHaptics.isEnabled = false
+        FreeHaptics.prepare()
+        FreeHaptics.touch()
+        FreeHaptics.isEnabled = true
+
+        XCTAssertEqual(Set(Free.pieceSymbols).count, 5)
+        XCTAssertEqual(Free.pieceSymbol(-1), Free.pieceSymbol(4))
+        XCTAssertEqual(Free.pieceSymbol(5), Free.pieceSymbol(0))
+    }
+
+    func testStateStorePersistenceRecordsCodableAndMigration() {
+        struct BoardSnapshot: Codable, Equatable {
+            let level: Int
+            let cells: [Int]
+        }
+
+        let modeA = FreeStateStore(scope: .mode("puzzleA"), defaults: defaults)
+        let modeB = FreeStateStore(scope: .mode("puzzleB"), defaults: defaults)
+        let global = FreeStateStore(scope: .global, defaults: defaults)
+
+        modeA.set(true, forKey: "started")
+        modeA.set(42, forKey: "moves")
+        modeA.set(12.5, forKey: "elapsed")
+        modeA.set("calm", forKey: "tag")
+        modeA.set(CGPoint(x: 0.25, y: 0.75), forKey: "hole")
+
+        XCTAssertTrue(modeA.contains("started"))
+        XCTAssertTrue(modeA.bool("started"))
+        XCTAssertEqual(modeA.int("moves"), 42)
+        XCTAssertEqual(modeA.double("elapsed"), 12.5, accuracy: 1e-6)
+        XCTAssertEqual(modeA.string("tag"), "calm")
+        XCTAssertEqual(modeA.point("hole"), CGPoint(x: 0.25, y: 0.75))
+
+        // Isolated across modes and global scope.
+        XCTAssertFalse(modeB.contains("started"))
+        XCTAssertFalse(global.contains("started"))
+
+        // High score & lowest time helpers.
+        XCTAssertTrue(modeA.recordBest(100))
+        XCTAssertFalse(modeA.recordBest(80))
+        XCTAssertTrue(modeA.recordBest(250))
+        XCTAssertEqual(modeA.int("bestScore"), 250)
+
+        XCTAssertTrue(modeA.recordLowest(42.5))
+        XCTAssertFalse(modeA.recordLowest(50.0))
+        XCTAssertTrue(modeA.recordLowest(31.2))
+        XCTAssertEqual(modeA.double("bestTime"), 31.2, accuracy: 1e-6)
+
+        // Codable snapshot roundtrip.
+        let snapshot = BoardSnapshot(level: 4, cells: [1, 0, 2, 3])
+        XCTAssertTrue(modeA.setCodable(snapshot, forKey: "board"))
+        XCTAssertEqual(modeA.codable(BoardSnapshot.self, forKey: "board"), snapshot)
+
+        // Legacy state migrations copy once and clean up legacy keys.
+        defaults.set([0.4, 0.6], forKey: "BlackHole.hole")
+        defaults.set(999, forKey: "legacy.best")
+        let migration = FreeStorageMigration(store: store)
+        migration.migrateStatePoint(fromLegacyKey: "BlackHole.hole", toMode: "BlackHole", stateKey: "hole")
+        migration.migrateStateInt(fromLegacyKey: "legacy.best", toMode: "BlackHole", stateKey: "bestScore")
+
+        XCTAssertNil(defaults.object(forKey: "BlackHole.hole"))
+        XCTAssertNil(defaults.object(forKey: "legacy.best"))
+        let holeStore = FreeStateStore(scope: .mode("BlackHole"), defaults: defaults)
+        XCTAssertEqual(holeStore.point("hole"), CGPoint(x: 0.4, y: 0.6))
+        XCTAssertEqual(holeStore.int("bestScore"), 999)
+    }
+
+    func testHostingViewAndShellButtons() {
+        var menuOpened = false
+        var undoRan = false
+        let reader = FreeSettingsReader(modeID: "test", settings: [], store: store)
+        let globalReader = FreeSettingsReader(scope: .global, settings: [], store: store)
+        let ctx = FreeModeContext(
+            settings: reader,
+            globalSettings: globalReader,
+            storage: FreeStateStore(scope: .mode("test"), defaults: defaults),
+            globalStorage: FreeStateStore(scope: .global, defaults: defaults),
+            onOpenMenu: {
+                menuOpened = true
+                return true
+            },
+            onUndo: {
+                undoRan = true
+                return true
+            }
+        )
+
+        let menuButton = FreeShellButton.menu(context: ctx, style: .compact)
+        let undoButton = FreeShellButton.undo(context: ctx, style: .labeled())
+        XCTAssertEqual(menuButton.accessibilityLabel, FreeSeriesCopy.openMenu)
+        XCTAssertEqual(undoButton.accessibilityLabel, FreeSeriesCopy.undo)
+        menuButton.sendActions(for: .primaryActionTriggered)
+        undoButton.sendActions(for: .primaryActionTriggered)
+        XCTAssertTrue(menuOpened)
+        XCTAssertTrue(undoRan)
+
+        let hosting = FreeHostingView(rootView: Text("Hello FreeKit"))
+        XCTAssertTrue(FreeGameViewAuditor.audit(viewTree: hosting, modeID: "swiftui").isEmpty)
+        hosting.rootView = Text("Updated")
+    }
+
+    func testHostLifecyclePauseResumeAndIdleTimer() {
+        final class MindfulMode: FreeGameMode {
+            static let id = "mindful"
+            let title = "Mindful"
+            var keepsScreenAwake = true
+            var pauseCount = 0
+            var resumeCount = 0
+            var capturedContext: FreeModeContext?
+            func makeGameView(context: FreeModeContext) -> UIView {
+                capturedContext = context
+                return UIView()
+            }
+            func begin() {}
+            func pause() { pauseCount += 1 }
+            func resume() { resumeCount += 1 }
+        }
+
+        final class CalmMode: FreeGameMode {
+            static let id = "calm"
+            let title = "Calm"
+            var pauseCount = 0
+            var resumeCount = 0
+            func makeGameView(context: FreeModeContext) -> UIView { UIView() }
+            func begin() {}
+            func pause() { pauseCount += 1 }
+            func resume() { resumeCount += 1 }
+        }
+
+        final class LifecycleGame: FreeGame {
+            let name = "LifecycleTest"
+            let about = "Test"
+            let modes: [any FreeGameMode]
+            init(modes: [any FreeGameMode]) { self.modes = modes }
+        }
+
+        let mindful = MindfulMode()
+        let calm = CalmMode()
+        let host = FreeGameHostViewController(game: LifecycleGame(modes: [mindful, calm]), store: store)
+        host.loadViewIfNeeded()
+        host.viewDidAppear(false)
+        host.finishSplash()
+
+        // Active mindful mode keeps screen awake.
+        XCTAssertTrue(host.appliedIdleTimerDisabled)
+        XCTAssertNotNil(mindful.capturedContext?.storage)
+        XCTAssertNotNil(mindful.capturedContext?.globalStorage)
+
+        // Opening menu pauses once and releases idle timer.
+        host.handleMenuWillOpen()
+        XCTAssertEqual(mindful.pauseCount, 1)
+        XCTAssertFalse(host.appliedIdleTimerDisabled)
+
+        // Backgrounding while menu is already open must not double-pause.
+        host.handleAppWillResignActive()
+        XCTAssertEqual(mindful.pauseCount, 1)
+
+        // Returning to foreground while menu is still open must stay paused.
+        host.handleAppDidBecomeActive()
+        XCTAssertEqual(mindful.resumeCount, 0)
+
+        // Closing menu resumes once and restores idle timer.
+        host.handleMenuDidClose()
+        XCTAssertEqual(mindful.resumeCount, 1)
+        XCTAssertTrue(host.appliedIdleTimerDisabled)
+
+        // Dynamic keepsScreenAwake update via context hook.
+        mindful.keepsScreenAwake = false
+        mindful.capturedContext?.setNeedsUpdateOfIdleTimer()
+        XCTAssertFalse(host.appliedIdleTimerDisabled)
+
+        // Switching mode behind an open menu must not call resume() on the newly mounted mode.
+        host.handleMenuWillOpen()
+        XCTAssertEqual(mindful.pauseCount, 2)
+        XCTAssertTrue(host.prepareModeSwitch(to: calm))
+        host.handleMenuDidClose()
+        XCTAssertEqual(calm.pauseCount, 0)
+        XCTAssertEqual(calm.resumeCount, 0)
+
+        // Leaving the host restores idle timer cleanly.
+        host.viewDidDisappear(false)
+        XCTAssertFalse(host.appliedIdleTimerDisabled)
     }
 
     // MARK: - Helpers

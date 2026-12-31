@@ -81,17 +81,37 @@ public enum Free {
     public static let pieceMid      = dynamic(FreePalette.ocean, FreePalette.mint)
     public static let pieceAmbient  = dynamic(FreePalette.cloud200, FreePalette.midnight700)
 
+    /// The five core play colours adapted for both light and dark canvases
+    /// (`midnight` switches to `cloud50` on the dark `midnight` canvas).
+    public static let adaptivePlayPalette: [UIColor] = [coral, sun, mint, ocean, pieceStrong]
+
+    /// Five distinct SF Symbol names paired with `Free.piece(_:)` so puzzle and matching
+    /// games never rely on colour alone for colour-blind players.
+    public static let pieceSymbols: [String] = [
+        "circle.fill",
+        "star.fill",
+        "triangle.fill",
+        "diamond.fill",
+        "square.fill",
+    ]
+
     /// Returns an adaptive piece colour from the five-colour play set
     /// (`coral`, `sun`, `mint`, `ocean`, `pieceStrong`), wrapping safely for any index.
     public static func piece(_ index: Int) -> UIColor {
-        let roles = [coral, sun, mint, ocean, pieceStrong]
-        return roles[((index % roles.count) + roles.count) % roles.count]
+        let count = adaptivePlayPalette.count
+        return adaptivePlayPalette[((index % count) + count) % count]
     }
 
     /// Returns the high-contrast foreground colour paired with `piece(_:)`.
     public static func onPiece(_ index: Int) -> UIColor {
         let roles = [onCoral, onSun, onMint, onOcean, onPieceStrong]
         return roles[((index % roles.count) + roles.count) % roles.count]
+    }
+
+    /// Returns a distinct SF Symbol name paired with `piece(_:)`, wrapping safely for any index.
+    public static func pieceSymbol(_ index: Int) -> String {
+        let count = pieceSymbols.count
+        return pieceSymbols[((index % count) + count) % count]
     }
 
     /// A colour that resolves per appearance. Add an Increase Contrast branch
@@ -326,9 +346,19 @@ public enum FreeMotion {
                            completion: ((Bool) -> Void)? = nil) {
         animate(duration: 0.4, bounce: 0.3, animations, completion: completion)
     }
+
+    /// Returns `true` when both the app's dynamic animations preference is enabled and
+    /// the system Reduce Motion accessibility setting is off.
+    public static func allowsDynamicAnimations(enabled: Bool) -> Bool {
+        enabled && !UIAccessibility.isReduceMotionEnabled
+    }
 }
 
 public enum FreeHaptics {
+    /// Master enable switch (typically bound to `FreeSetting.haptics()`).
+    /// When `false`, all haptic triggers and `prepare()` become no-ops.
+    @MainActor public static var isEnabled = true
+
     @MainActor private static let soft = UIImpactFeedbackGenerator(style: .soft)
     @MainActor private static let light = UIImpactFeedbackGenerator(style: .light)
     @MainActor private static let medium = UIImpactFeedbackGenerator(style: .medium)
@@ -338,6 +368,7 @@ public enum FreeHaptics {
     /// Readies the haptic engine so the first haptic plays on time. Call when an interaction
     /// begins, such as a drag starting. Each haptic below also readies the next one.
     @MainActor public static func prepare() {
+        guard isEnabled else { return }
         soft.prepare()
         light.prepare()
         medium.prepare()
@@ -347,36 +378,42 @@ public enum FreeHaptics {
 
     /// Soft contact: a piece lands, a toggle settles.
     @MainActor public static func touch(_ intensity: CGFloat = 0.85) {
+        guard isEnabled else { return }
         soft.impactOccurred(intensity: intensity)
         soft.prepare()
     }
 
     /// A crisp snap: a dragged piece finds a spot where it fits.
     @MainActor public static func snap(_ intensity: CGFloat = 0.7) {
+        guard isEnabled else { return }
         light.impactOccurred(intensity: intensity)
         light.prepare()
     }
 
     /// Punchier playful impact: popping a bubble, clearing a line, scoring a point.
     @MainActor public static func pop(_ intensity: CGFloat = 0.85) {
+        guard isEnabled else { return }
         medium.impactOccurred(intensity: intensity)
         medium.prepare()
     }
 
     /// Detents in controls: a picker passes a step, a stepper changes.
     @MainActor public static func tick() {
+        guard isEnabled else { return }
         selection.selectionChanged()
         selection.prepare()
     }
 
     /// Celebratory feedback: finishing a level, beating a score, solving a puzzle.
     @MainActor public static func celebrate() {
+        guard isEnabled else { return }
         notification.notificationOccurred(.success)
         notification.prepare()
     }
 
     /// Gentle alert feedback: invalid move, time almost up.
     @MainActor public static func warning() {
+        guard isEnabled else { return }
         notification.notificationOccurred(.warning)
         notification.prepare()
     }
@@ -390,5 +427,32 @@ public extension UIColor {
                   green: CGFloat((hex >> 8) & 0xFF) / 255,
                   blue:  CGFloat(hex & 0xFF) / 255,
                   alpha: alpha)
+    }
+
+    /// Linearly blends this colour toward `other` by `amount` (`0` = self, `1` = `other`).
+    /// Resolve dynamic colours with `resolvedColor(with:)` before mixing if you need a
+    /// specific appearance.
+    func mixed(with other: UIColor, amount: CGFloat) -> UIColor {
+        let t = min(max(amount, 0), 1)
+        let a = freeRGBAComponents()
+        let b = other.freeRGBAComponents()
+        return UIColor(
+            red: a.r + (b.r - a.r) * t,
+            green: a.g + (b.g - a.g) * t,
+            blue: a.b + (b.b - a.b) * t,
+            alpha: a.a + (b.a - a.a) * t
+        )
+    }
+
+    private func freeRGBAComponents() -> (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        if getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return (r, g, b, a)
+        }
+        var white: CGFloat = 0
+        if getWhite(&white, alpha: &a) {
+            return (white, white, white, a)
+        }
+        return (0, 0, 0, 1)
     }
 }

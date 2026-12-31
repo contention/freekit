@@ -110,6 +110,12 @@ public protocol FreeGameMode: AnyObject {
     /// (for example `.bottom` for a control near the home indicator). Defaults to `[]`.
     var deferredSystemGestureEdges: UIRectEdge { get }
 
+    /// Whether the display should stay awake without dimming while this mode is actively
+    /// playing (useful for mindful, breathing, or passive kinetic modes). Defaults to `false`.
+    /// `FreeGameHost` automatically disables the idle timer only while this mode is active and
+    /// restores it whenever the menu opens, the app resigns active, or the mode ends.
+    var keepsScreenAwake: Bool { get }
+
     /// Builds the mode's game view.
     func makeGameView(context: FreeModeContext) -> UIView
 
@@ -121,6 +127,15 @@ public protocol FreeGameMode: AnyObject {
     /// Called when this mode becomes active and ready for play (after the splash finishes on
     /// cold launch, or right after switching modes). The host plays the game hint alongside this.
     func begin()
+
+    /// Called when the active mode should pause live timers, sensors, or simulation because the
+    /// series menu opened or the app resigned active. Always paired with `resume()` if the same
+    /// mode returns to foreground play.
+    func pause()
+
+    /// Called when a paused mode resumes active play (once both the series menu is closed and
+    /// the app is active).
+    func resume()
 
     /// Called when the host switches away from this mode.
     func end()
@@ -145,7 +160,10 @@ public extension FreeGameMode {
     var settings: [FreeSetting] { [] }
     var howToPlay: [String] { [] }
     var deferredSystemGestureEdges: UIRectEdge { [] }
+    var keepsScreenAwake: Bool { false }
     func splashLanding(in gameView: UIView, carriedFrame: CGRect) -> FreeSplashLanding? { nil }
+    func pause() {}
+    func resume() {}
     func end() {}
     func settingDidChange(key: String, context: FreeModeContext) {}
     func globalSettingDidChange(key: String, context: FreeModeContext) {}
@@ -172,18 +190,32 @@ public final class FreeModeContext {
     /// falling back to their declared defaults.
     public let globalSettings: FreeSettingsReader
 
+    /// Scoped device-local persistence for this mode's non-setting state (high scores,
+    /// best times, unlocked levels, saved puzzle boards, or piece positions).
+    public let storage: FreeStateStore
+
+    /// App-wide device-local persistence shared across all modes (non-setting state).
+    public let globalStorage: FreeStateStore
+
     private let onDeferredEdgesChanged: @MainActor () -> Void
+    private let onIdleTimerChanged: @MainActor () -> Void
     private let onOpenMenu: @MainActor () -> Bool
     private let onUndo: @MainActor () -> Bool
 
     init(settings: FreeSettingsReader,
          globalSettings: FreeSettingsReader,
+         storage: FreeStateStore,
+         globalStorage: FreeStateStore,
          onDeferredEdgesChanged: @escaping @MainActor () -> Void = {},
+         onIdleTimerChanged: @escaping @MainActor () -> Void = {},
          onOpenMenu: @escaping @MainActor () -> Bool = { false },
          onUndo: @escaping @MainActor () -> Bool = { false }) {
         self.settings = settings
         self.globalSettings = globalSettings
+        self.storage = storage
+        self.globalStorage = globalStorage
         self.onDeferredEdgesChanged = onDeferredEdgesChanged
+        self.onIdleTimerChanged = onIdleTimerChanged
         self.onOpenMenu = onOpenMenu
         self.onUndo = onUndo
     }
@@ -191,6 +223,12 @@ public final class FreeModeContext {
     /// Tells the host to re-read `deferredSystemGestureEdges` for the current mode.
     public func setNeedsUpdateOfDeferredSystemGestureEdges() {
         onDeferredEdgesChanged()
+    }
+
+    /// Tells the host to re-read `keepsScreenAwake` for the current mode (for example when a
+    /// timed or breathing session starts or stops).
+    public func setNeedsUpdateOfIdleTimer() {
+        onIdleTimerChanged()
     }
 
     /// Opens the series menu sheet. Returns `true` if the menu was presented.

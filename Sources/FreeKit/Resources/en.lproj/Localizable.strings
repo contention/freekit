@@ -13,6 +13,7 @@
 "shell.menu.modesHeader" = "Game mode";
 "shell.menu.howToPlayHeader" = "How to play";
 "shell.action.openMenu" = "Open menu";
+"shell.action.menu" = "Menu";
 "shell.action.undo" = "Undo";
 "shell.action.settings" = "Settings";
 "shell.action.newGame" = "New game";
@@ -22,5 +23,7 @@
 /* Standard setting presets */
 "setting.sound.title" = "Sound effects";
 "setting.sound.footer" = "Follows Silent Mode and plays alongside other audio.";
+"setting.haptics.title" = "Haptics";
+"setting.haptics.footer" = "Gentle tactile feedback while playing.";
 "setting.dynamicAnimations.title" = "Dynamic animations";
 "setting.dynamicAnimations.footer" = "Follows Reduce Motion in your device settings.";
