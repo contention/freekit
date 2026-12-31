@@ -46,6 +46,10 @@ final class CatalogueViewController: UIViewController, UICollectionViewDataSourc
               detail: "Touch, snap, pop, tick, celebrate, warning and drag-to-snap.",
               symbol: "hand.tap",
               makeDestination: { HapticsViewController() }),
+        Entry(title: "Game UI & audio",
+              detail: "HUD pebbles, progress bars, coins, overlays, effects and FreeAudio.",
+              symbol: "sparkles",
+              makeDestination: { GameUIViewController() }),
     ]
 
     private var collectionView: UICollectionView!

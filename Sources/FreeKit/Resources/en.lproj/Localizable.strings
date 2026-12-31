@@ -18,3 +18,9 @@
 "shell.action.newGame" = "New game";
 "shell.action.clearBoard" = "Clear the board";
 "shell.action.cancel" = "Cancel";
+
+/* Standard setting presets */
+"setting.sound.title" = "Sound effects";
+"setting.sound.footer" = "Follows Silent Mode and plays alongside other audio.";
+"setting.dynamicAnimations.title" = "Dynamic animations";
+"setting.dynamicAnimations.footer" = "Follows Reduce Motion in your device settings.";

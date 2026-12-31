@@ -18,6 +18,7 @@
 		A10000080000000000000001 /* ListsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000080000000000000001 /* ListsViewController.swift */; };
 		A10000090000000000000001 /* MotionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000090000000000000001 /* MotionViewController.swift */; };
 		A10000100000000000000001 /* HapticsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* HapticsViewController.swift */; };
+		A10000190000000000000001 /* GameUIViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000210000000000000001 /* GameUIViewController.swift */; };
 		A10000110000000000000001 /* FreeSampleGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* FreeSampleGame.swift */; };
 		A10000120000000000000001 /* FreeSampleSplash.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* FreeSampleSplash.swift */; };
 		A10000130000000000000001 /* PlainMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000130000000000000001 /* PlainMode.swift */; };
@@ -39,6 +40,7 @@
 		A20000080000000000000001 /* ListsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListsViewController.swift; sourceTree = "<group>"; };
 		A20000090000000000000001 /* MotionViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionViewController.swift; sourceTree = "<group>"; };
 		A20000100000000000000001 /* HapticsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticsViewController.swift; sourceTree = "<group>"; };
+		A20000210000000000000001 /* GameUIViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameUIViewController.swift; sourceTree = "<group>"; };
 		A20000110000000000000001 /* FreeSampleGame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FreeSampleGame.swift; path = ../templates/game/Game/FreeSampleGame.swift; sourceTree = SOURCE_ROOT; };
 		A20000120000000000000001 /* FreeSampleSplash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FreeSampleSplash.swift; path = ../templates/game/Game/FreeSampleSplash.swift; sourceTree = SOURCE_ROOT; };
 		A20000130000000000000001 /* PlainMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlainMode.swift; path = ../templates/game/Game/Modes/PlainMode.swift; sourceTree = SOURCE_ROOT; };
@@ -96,6 +98,7 @@
 				A20000080000000000000001 /* ListsViewController.swift */,
 				A20000090000000000000001 /* MotionViewController.swift */,
 				A20000100000000000000001 /* HapticsViewController.swift */,
+				A20000210000000000000001 /* GameUIViewController.swift */,
 			);
 			path = Screens;
 			sourceTree = "<group>";
@@ -209,6 +212,7 @@
 				A10000080000000000000001 /* ListsViewController.swift in Sources */,
 				A10000090000000000000001 /* MotionViewController.swift in Sources */,
 				A10000100000000000000001 /* HapticsViewController.swift in Sources */,
+				A10000190000000000000001 /* GameUIViewController.swift in Sources */,
 				A10000110000000000000001 /* FreeSampleGame.swift in Sources */,
 				A10000120000000000000001 /* FreeSampleSplash.swift in Sources */,
 				A10000130000000000000001 /* PlainMode.swift in Sources */,
@@ -271,7 +275,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.8.0;
+				MARKETING_VERSION = 0.9.0;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -295,7 +299,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.8.0;
+				MARKETING_VERSION = 0.9.0;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;

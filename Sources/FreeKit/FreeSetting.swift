@@ -34,6 +34,26 @@ public struct FreeSetting: Sendable {
         FreeSetting(key: key, title: title, footer: footer, kind: .toggle(defaultValue: defaultValue))
     }
 
+    /// Standard toggle for `.ambient` sound effects, with consistent series copy and footer.
+    public static func soundEffects(key: String = "sound", default defaultValue: Bool = true) -> FreeSetting {
+        .toggle(
+            FreeSeriesCopy.settingSoundTitle,
+            key: key,
+            default: defaultValue,
+            footer: FreeSeriesCopy.settingSoundFooter
+        )
+    }
+
+    /// Standard toggle for celebratory/dynamic animations, with consistent series copy and footer.
+    public static func dynamicAnimations(key: String = "dynamicAnimations", default defaultValue: Bool = true) -> FreeSetting {
+        .toggle(
+            FreeSeriesCopy.settingDynamicAnimationsTitle,
+            key: key,
+            default: defaultValue,
+            footer: FreeSeriesCopy.settingDynamicAnimationsFooter
+        )
+    }
+
     /// One selection from a fixed list of options.
     ///
     /// Pass `optionLabel` to customise how each option is titled for the current traits

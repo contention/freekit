@@ -20,7 +20,8 @@ These are what every FreeKit app must follow. `scripts/new-app.sh` copies them i
 - **Buttons:** in UI chrome use `.freePrimary`, `.freeSecondary`, `.freePlain` (capsules). On a game stage, buttons and controls may use capsule or rounded shapes that suit gameplay.
 - **Shape:** `freeCorners(_:)` with `FreeRadius` values (continuous corners). Separate UI surfaces using the step between `groupedBackground` and `groupedSurface`.
 - **Motion:** `FreeMotion.animate` (smooth, optional `bounce:`) and `FreeMotion.pop` (playful bounce). Always honour Reduce Motion.
-- **Haptics & sound:** `FreeHaptics` (`.touch()`, `.snap()`, `.pop()`, `.tick()`, `.celebrate()`, `.warning()`). Sound effects and music are welcome — use `AVAudioSession` `.ambient` so the Ring/Silent switch mutes them, and offer a sound toggle in global (`FreeGame.settings`) or mode settings.
+- **Haptics & sound:** `FreeHaptics` (`.touch()`, `.snap()`, `.pop()`, `.tick()`, `.celebrate()`, `.warning()`) and `FreeAudio.shared` (procedural `.ambient` audio honouring the Ring/Silent switch). Offer a sound toggle via `FreeSetting.soundEffects()` and optional animation toggle via `FreeSetting.dynamicAnimations()`.
+- **SwiftUI game UI:** use FreeKit's built-in SwiftUI tokens (`.freeCanvas`, `.freeStageSurface`, `.freePiece(_:)`, `.freeOnPiece(_:)`, `FreeTypography`, `.freeNumeralFont()`, `FreeMotion.uiAnimation(reduceMotion:)`, `FreeOneFingerTap`) and reusable HUD/overlay components (`FreeStatPebble`, `FreeComboPebble`, `FreeProgressBar`, `FreeDeltaChip`, `FreeLevelBadge`, `FreePressureBadge`, `FreeTokenCoinView`, `FreeChallengeCard`, `FreeMilestoneBanner`, `FreeGameOverView`, `FreeStageCard`, `FreeFloatingCallout`, `FreeUrgencyRim`). Observe `Notification.Name.freeMenuWillOpen` / `.freeMenuDidClose` to pause live timers while the menu is open.
 - **iOS 26:** no custom backgrounds or tints on navigation bars, tab bars or toolbars. Liquid Glass picks up the ground.
 - **Game shell:** games launch with `FreeGameHost.launch(MyGame(), in: windowScene)`. Write the app's `FreeGame`, `FreeSplash` and `FreeGameMode`s. Never rebuild the series menu, settings screens, two-finger tap, shake-to-undo handler, hint view or mode-persistence store by hand.
 - **Game stages belong to the game:** `makeGameView(context:)` returns a full-screen `UIView`. Gameplay controls (`UIButton`), HUDs, scores, timers, visual effects, celebrations, and locking light/dark appearance (`overrideUserInterfaceStyle`) on the game stage are all allowed when the game needs them. Use `context.openMenu()` / `context.undo()` if you want visible on-screen buttons for younger players. Never embed `UINavigationBar` or `UITabBar` inside a mode view (debug builds assert this).
@@ -92,7 +93,7 @@ Work in passes. **After each pass: build, summarise the diff, list anything you 
 | `.systemRed` on a destructive action | keep (`role: .destructive` where possible) |
 | Game pieces / tiles / highlights | `Free.canvas`, `Free.coral`, `Free.sun`, `Free.mint`, `Free.ocean`, `Free.midnight`, `Free.playPalette`, `Free.pieceStrong/Mid/Ambient` |
 
-SwiftUI views inside the app: wrap roles as `Color(uiColor: Free.tint)`.
+SwiftUI views inside the app: use FreeKit's built-in `ShapeStyle` tokens (`.freeCanvas`, `.freeStageSurface`, `.freeLabel`, `.freeTint`, `.freeCoral`, `.freePiece(_:)`, `.freeOnPiece(_:)`, etc.).
 
 ### Pass 3: type
 

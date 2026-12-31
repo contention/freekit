@@ -44,6 +44,10 @@ final class FreeKitTests: XCTestCase {
             "shell.action.newGame",
             "shell.action.clearBoard",
             "shell.action.cancel",
+            "setting.sound.title",
+            "setting.sound.footer",
+            "setting.dynamicAnimations.title",
+            "setting.dynamicAnimations.footer",
         ]
         for key in keys {
             let value = FreeSeriesCopy.localized(key)
@@ -62,6 +66,60 @@ final class FreeKitTests: XCTestCase {
         XCTAssertEqual(hexString(Free.mint), "#06D6A0")
         XCTAssertEqual(hexString(Free.ocean), "#118AB2")
         XCTAssertEqual(hexString(Free.midnight), "#073B4C")
+    }
+
+    func testPieceCycleAndContrastPairsMeetLargeTextMinimumInBothModes() {
+        let styles: [(String, UIUserInterfaceStyle)] = [("light", .light), ("dark", .dark)]
+        for (styleName, style) in styles {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            for index in -5..<10 {
+                let bg = Free.piece(index).resolvedColor(with: traits)
+                let fg = Free.onPiece(index).resolvedColor(with: traits)
+                let ratio = contrastRatio(fg, bg)
+                XCTAssertGreaterThanOrEqual(
+                    ratio,
+                    3.0,
+                    "onPiece(\(index)) on piece(\(index)) in \(styleName) mode has contrast \(String(format: "%.2f", ratio)):1 (required >= 3.0:1)"
+                )
+            }
+            // Wrapping consistency for negative and positive indices
+            XCTAssertEqual(
+                hexString(Free.piece(-1).resolvedColor(with: traits)),
+                hexString(Free.piece(4).resolvedColor(with: traits))
+            )
+            XCTAssertEqual(
+                hexString(Free.onPiece(-1).resolvedColor(with: traits)),
+                hexString(Free.onPiece(4).resolvedColor(with: traits))
+            )
+            // onMidnight on midnight holds high AA contrast
+            XCTAssertGreaterThanOrEqual(
+                contrastRatio(Free.onMidnight.resolvedColor(with: traits), Free.midnight.resolvedColor(with: traits)),
+                4.5
+            )
+        }
+    }
+
+    func testStandardSettingPresetsAndMenuNotifications() {
+        let sound = FreeSetting.soundEffects()
+        XCTAssertEqual(sound.key, "sound")
+        XCTAssertFalse(sound.title.isEmpty)
+        XCTAssertNotNil(sound.footer)
+
+        let dynamic = FreeSetting.dynamicAnimations()
+        XCTAssertEqual(dynamic.key, "dynamicAnimations")
+        XCTAssertFalse(dynamic.title.isEmpty)
+        XCTAssertNotNil(dynamic.footer)
+
+        let reader = FreeSettingsReader(scope: .global, settings: [sound, dynamic], store: store)
+        XCTAssertTrue(reader.bool("sound"))
+        XCTAssertTrue(reader.bool("dynamicAnimations"))
+
+        XCTAssertEqual(Notification.Name.freeMenuWillOpen.rawValue, "FreeKit.menuWillOpen")
+        XCTAssertEqual(Notification.Name.freeMenuDidClose.rawValue, "FreeKit.menuDidClose")
+        _ = FreeComboHeatTheme(streak: 2)
+        _ = FreeComboHeatTheme(streak: 5)
+        _ = FreeComboHeatTheme.compact(streak: 4)
+        _ = FreeAudio.shared
     }
 
     func testSemanticContrastPairsMeetWCAGInLightAndDarkModes() {

@@ -21,6 +21,11 @@ enum FreeSeriesCopy {
     static var clearBoard: String { localized("shell.action.clearBoard") }
     static var cancel: String { localized("shell.action.cancel") }
 
+    static var settingSoundTitle: String { localized("setting.sound.title") }
+    static var settingSoundFooter: String { localized("setting.sound.footer") }
+    static var settingDynamicAnimationsTitle: String { localized("setting.dynamicAnimations.title") }
+    static var settingDynamicAnimationsFooter: String { localized("setting.dynamicAnimations.footer") }
+
     static func localized(_ key: String) -> String {
         NSLocalizedString(key, bundle: .module, comment: "")
     }

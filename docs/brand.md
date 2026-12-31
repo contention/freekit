@@ -28,6 +28,7 @@ Five vibrant core palette colours (`#EF476F`, `#FFD166`, `#06D6A0`, `#118AB2`, `
 | `Free.ocean` | `#118AB2` | Bright ocean blue for primary pieces, water, skies |
 | `Free.midnight` | `#073B4C` | Deep midnight teal anchor, dark canvas and strong contrast ink |
 | `Free.playPalette` | array of all 5 | Convenience cycle for multi-colour pieces, tiles and blocks |
+| `Free.piece(_:)` / `Free.onPiece(_:)` | adaptive 5-cycle | Cycles `[coral, sun, mint, ocean, pieceStrong]` paired with contrast-safe ink (`onCoral`, `onSun`, `onMint`, `onOcean`, `onPieceStrong`) |
 
 ### Semantic UI roles
 
@@ -102,7 +103,7 @@ An 8-point rhythm with a 4-point half step: `s1` (4), `s2` (8), `s3` (12), `s4` 
   - `.celebrate()` — `.success` notification feedback for wins, high scores and finished levels.
   - `.warning()` — `.warning` notification feedback for invalid moves or low time.
   - Call `FreeHaptics.prepare()` when a drag or rapid interaction begins.
-- **Sound**: sound effects and music are welcome in games! Use `AVAudioSession` category `.ambient` so the Ring/Silent switch mutes audio and other audio keeps playing, and offer a sound toggle in global (`FreeGame.settings`) or mode settings.
+- **Sound**: sound effects and music are welcome in games! FreeKit includes `FreeAudio.shared` — a procedural `.ambient` synthesizer (organic wooden taps, tile clacks, rotating marimba/Rhodes reward chords, celesta fanfares, coin chimes, and escalating clockwork ticks) that honours the Ring/Silent switch and mixes cleanly with other audio. Offer a sound toggle via `FreeSetting.soundEffects()` in global (`FreeGame.settings`) or mode settings.
 
 ## Iconography
 

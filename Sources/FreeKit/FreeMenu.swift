@@ -137,8 +137,9 @@ struct FreeMenu {
     }
 }
 
-extension Notification.Name {
-    /// Posted as the series menu is presented.
+public extension Notification.Name {
+    /// Posted as the series menu is presented. Games with timers or live physics can observe
+    /// this to pause while the menu sheet is open.
     static let freeMenuWillOpen = Notification.Name("FreeKit.menuWillOpen")
     /// Posted once the series menu has gone, however it was closed.
     static let freeMenuDidClose = Notification.Name("FreeKit.menuDidClose")

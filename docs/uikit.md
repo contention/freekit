@@ -142,9 +142,19 @@ Navigation bars, toolbars and tab bars float above content as glass, and Apple's
 
 ### Custom elements inside game views
 
-- Colours: build around `Free.coral`, `Free.sun`, `Free.mint`, `Free.ocean`, `Free.midnight` (`Free.playPalette`) on `Free.canvas`, or adaptive roles `Free.pieceStrong`, `Free.pieceMid`, `Free.pieceAmbient`.
+- Colours: build around `Free.coral`, `Free.sun`, `Free.mint`, `Free.ocean`, `Free.midnight` (`Free.playPalette`, `Free.piece(_:)` / `Free.onPiece(_:)`) on `Free.canvas`, or adaptive roles `Free.pieceStrong`, `Free.pieceMid`, `Free.pieceAmbient`.
 - Corners: `view.freeCorners(FreeRadius.lg)` (continuous).
 - Type: `FreeFont.rounded(.title2)`, `FreeFont.numeral()`. Set `adjustsFontForContentSizeCategory = true`.
 - Motion: `FreeMotion.animate { ... }` (smooth, optional `bounce:`) and `FreeMotion.pop { ... }` (playful bounce; crossfades under Reduce Motion).
-- Haptics: `FreeHaptics.touch()`, `.snap()`, `.pop()`, `.tick()`, `.celebrate()`, `.warning()`. Call `FreeHaptics.prepare()` when a drag or rapid interaction begins.
+- Haptics & audio: `FreeHaptics.touch()`, `.snap()`, `.pop()`, `.tick()`, `.celebrate()`, `.warning()` (call `FreeHaptics.prepare()` on drag start) and `FreeAudio.shared` (procedural `.ambient` sound effects).
+- Menu lifecycle: observe `Notification.Name.freeMenuWillOpen` and `Notification.Name.freeMenuDidClose` to pause live timers or physics while the series menu sheet is open.
 - Accessibility: every interactive game piece and control gets an `accessibilityLabel`; pair colour with shape, icon or label so colour is never the only cue.
+
+### SwiftUI game stages and shared game UI
+
+Games written in SwiftUI (hosted via `UIHostingConfiguration` or `UIHostingController`) get first-class FreeKit tokens and reusable game-stage components out of the box:
+
+- **Tokens & gestures (`FreeSwiftUI.swift`):** `ShapeStyle` colours (`.freeCanvas`, `.freeStageSurface`, `.freeFill`, `.freeLabel`, `.freeLabelSecondary`, `.freeTint`, `.freeOnTint`, `.freeCoral`/`.freeSun`/`.freeMint`/`.freeOcean`/`.freeMidnight` with paired `.freeOn*`, `.freePiece(_:)`/`.freeOnPiece(_:)`), `FreeTypography`, `.freeNumeralFont()`, `FreeMotion.uiAnimation(reduceMotion:)`, `FreeMotion.popAnimation`, `.freeFadeIn(...)`, and `FreeOneFingerTap` / `.onFreeSingleFingerTap` (which coexists with FreeKit's two-finger menu tap).
+- **HUD primitives (`FreeGameHUD.swift`):** `FreeStatPebble`, `FreeComboPebble` (with `FreeComboHeatTheme` and optional grace segments), `FreeProgressBar` (plus `.bestChase(...)`), `FreeDeltaChip`, `FreeLevelBadge`, `FreePressureBadge` (`.timer`, `.moves`, `.custom`), `FreeTokenCoinView` / `FreeTokenCoinRow` / `FreeTokenCoinsPebble`, `FreeMilestoneBanner`, and `FreeChallengeCard`.
+- **End-of-run & stage cards (`FreeGameOverView.swift`, `FreeStageBanner.swift`, `FreeEffects.swift`):** `FreeGameOverView` (choreographed reveal, animated score count-up, Best gauge, `FreeRunStatTile` row, `FreeActionPill` with `FreeSheenSweepOverlay`, `FreeCrownEmblem` / `FreeMosaicEmblem`), `FreeStageCard` (celebration/alert full-stage card with `FreeCelebrationCanvas` / `FreeRadarCanvas`, `FreeHeroBonusChip`, `FreeStageFooterStrip`, `FreeStageBannerButton`), `FreeBackdropCanvas`, `FreeUrgencyRim`, `FreeFloatingCallout`, and `FreeCanvasPaths`.
+- **Standard settings (`FreeSetting.swift`):** `FreeSetting.soundEffects()` and `FreeSetting.dynamicAnimations()` provide consistent series wording and footers.

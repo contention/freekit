@@ -68,10 +68,31 @@ public enum Free {
     public static let midnight     = FreePalette.midnight
     public static let playPalette: [UIColor] = [coral, sun, mint, ocean, midnight]
 
+    // Contrast-paired foreground ink for badges, icons and labels placed directly on play colours
+    public static let onCoral       = FreePalette.cloud50
+    public static let onSun         = FreePalette.midnight
+    public static let onMint        = FreePalette.midnight
+    public static let onOcean       = FreePalette.cloud50
+    public static let onMidnight    = FreePalette.cloud50
+
     // Adaptive piece roles (for contrast-safe pieces across light and dark canvases)
-    public static let pieceStrong  = dynamic(FreePalette.midnight, FreePalette.cloud50)
-    public static let pieceMid     = dynamic(FreePalette.ocean, FreePalette.mint)
-    public static let pieceAmbient = dynamic(FreePalette.cloud200, FreePalette.midnight700)
+    public static let pieceStrong   = dynamic(FreePalette.midnight, FreePalette.cloud50)
+    public static let onPieceStrong = canvas
+    public static let pieceMid      = dynamic(FreePalette.ocean, FreePalette.mint)
+    public static let pieceAmbient  = dynamic(FreePalette.cloud200, FreePalette.midnight700)
+
+    /// Returns an adaptive piece colour from the five-colour play set
+    /// (`coral`, `sun`, `mint`, `ocean`, `pieceStrong`), wrapping safely for any index.
+    public static func piece(_ index: Int) -> UIColor {
+        let roles = [coral, sun, mint, ocean, pieceStrong]
+        return roles[((index % roles.count) + roles.count) % roles.count]
+    }
+
+    /// Returns the high-contrast foreground colour paired with `piece(_:)`.
+    public static func onPiece(_ index: Int) -> UIColor {
+        let roles = [onCoral, onSun, onMint, onOcean, onPieceStrong]
+        return roles[((index % roles.count) + roles.count) % roles.count]
+    }
 
     /// A colour that resolves per appearance. Add an Increase Contrast branch
     /// here (traits.accessibilityContrast == .high) if needed.
