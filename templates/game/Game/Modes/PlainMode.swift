@@ -89,6 +89,7 @@ private final class PlainCanvasView: UIView {
 
     private static func makeMenuButtonConfiguration() -> UIButton.Configuration {
         var config: UIButton.Configuration
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             config = .glass()
             config.baseForegroundColor = Free.label
@@ -97,6 +98,11 @@ private final class PlainCanvasView: UIView {
             config.baseBackgroundColor = Free.tintSoft
             config.baseForegroundColor = Free.onTintSoft
         }
+        #else
+        config = .filled()
+        config.baseBackgroundColor = Free.tintSoft
+        config.baseForegroundColor = Free.onTintSoft
+        #endif
         config.title = "Menu"
         config.cornerStyle = .capsule
         config.buttonSize = .medium
