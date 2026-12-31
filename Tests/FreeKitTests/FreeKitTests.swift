@@ -1011,6 +1011,79 @@ final class FreeKitTests: XCTestCase {
         XCTAssertFalse(host.appliedIdleTimerDisabled)
     }
 
+    // MARK: - Generative audio: FreeScale, FreeEnvelope, FreeSynthTimbre & real-time ADSR synth
+
+    func testFreeScalePitchAndChordMapping() {
+        let scale = FreeScale.majorPentatonic(rootMIDI: 48) // C3
+        XCTAssertEqual(scale.midiNote(at: 0), 48, accuracy: 1e-6)
+        XCTAssertEqual(scale.midiNote(at: 5), 60, accuracy: 1e-6) // C4
+        XCTAssertEqual(scale.midiNote(at: 10), 72, accuracy: 1e-6) // C5
+        XCTAssertEqual(scale.midiNote(at: -1), 45, accuracy: 1e-6) // A2
+        XCTAssertEqual(FreeScale.frequency(forMIDI: 69), 440.0, accuracy: 1e-6)
+
+        XCTAssertEqual(scale.chordMIDI(from: 5, degrees: [0, 2, 4]), [60, 64, 69])
+        XCTAssertEqual(scale.stepIndex(forFraction: 0, noteCount: 11), 0)
+        XCTAssertEqual(scale.stepIndex(forFraction: 1, noteCount: 11), 10)
+    }
+
+    func testSynthVoiceADSRSustainAndReleaseDSP() {
+        let sampleRate = 48_000.0
+        let mixer = FreeAudioMixerState(sampleRate: sampleRate)
+        let envelope = FreeEnvelope(attack: 0.005, decay: 0.05, sustainLevel: 0.5, release: 0.08)
+
+        mixer.pushSynth(FreeAudioSynthCommand(
+            kind: .noteOn,
+            voiceID: 1,
+            frequency: 440,
+            volume: 0.6,
+            pan: 0,
+            timbre: .feltRhodes,
+            envelope: envelope
+        ))
+
+        func renderBlock(_ frames: Int) -> (peakL: Float, peakR: Float) {
+            var left = [Float](repeating: 0, count: frames)
+            var right = [Float](repeating: 0, count: frames)
+            left.withUnsafeMutableBufferPointer { lBuf in
+                right.withUnsafeMutableBufferPointer { rBuf in
+                    let abl = AudioBufferList.allocate(maximumBuffers: 2)
+                    defer { free(abl.unsafeMutablePointer) }
+                    abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * MemoryLayout<Float>.size), mData: lBuf.baseAddress)
+                    abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * MemoryLayout<Float>.size), mData: rBuf.baseAddress)
+                    mixer.render(frameCount: frames, into: abl.unsafeMutablePointer)
+                }
+            }
+            let peakL = left.reduce(Float(0)) { max($0, abs($1)) }
+            let peakR = right.reduce(Float(0)) { max($0, abs($1)) }
+            return (peakL, peakR)
+        }
+
+        // Initial attack + decay produces audible stereo output.
+        let initial = renderBlock(4800) // 100ms
+        XCTAssertGreaterThan(initial.peakL, 0.1)
+        XCTAssertGreaterThan(initial.peakR, 0.1)
+
+        // While gate remains open, voice sustains indefinitely past decay.
+        let sustained = renderBlock(4800)
+        XCTAssertGreaterThan(sustained.peakL, 0.08)
+
+        // Modulating pitch & pan while held keeps rendering smoothly.
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .setPitch, voiceID: 1, frequency: 523.25, glideSeconds: 0.02))
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .setPan, voiceID: 1, pan: 0.5))
+        let panned = renderBlock(2400)
+        XCTAssertGreaterThan(panned.peakR, panned.peakL)
+
+        // After noteOff, voice rings through release and eventually fades completely to silence.
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .noteOff, voiceID: 1))
+        let earlyRelease = renderBlock(1200) // 25ms into 80ms release
+        XCTAssertGreaterThan(earlyRelease.peakR, 0.02)
+
+        _ = renderBlock(14_400) // 300ms later: well past release tail
+        let tail = renderBlock(512)
+        XCTAssertEqual(tail.peakL, 0, accuracy: 1e-6)
+        XCTAssertEqual(tail.peakR, 0, accuracy: 1e-6)
+    }
+
     // MARK: - Helpers
 
     private func relativeLuminance(_ color: UIColor) -> Double {

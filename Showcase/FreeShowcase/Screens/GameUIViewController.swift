@@ -169,6 +169,18 @@ private struct GameUICatalogueView: View {
                             audioButton("Pop") { FreeAudio.shared.playPop(step: Int.random(in: 0..<8), total: 8) }
                             audioButton("Scale note") { FreeAudio.shared.playScaleNote(noteIndex: Int.random(in: 0..<FreeAudio.pentatonicScaleCount)) }
                             audioButton("Chord bloom") { FreeAudio.shared.playChordBloom(noteIndex: 5, level: 1.0) }
+                            audioButton("Sustained note") {
+                                let scale = FreeScale.majorPentatonic(rootMIDI: 60)
+                                let midi = scale.midiNote(at: Int.random(in: 0..<8))
+                                FreeAudio.shared.playNote(midi: midi, timbre: .feltRhodes, envelope: .sustainedKeys, hold: 0.12)
+                            }
+                            audioButton("Singing bowl") {
+                                FreeAudio.shared.playNote(midi: 55, timbre: .singingBowl, envelope: .bell, hold: 0.25, volume: 0.50)
+                            }
+                            audioButton("Strum chord") {
+                                let notes = FreeScale.majorPentatonic(rootMIDI: 60).chordMIDI(from: 0, degrees: [0, 2, 4, 5])
+                                FreeAudio.shared.playChord(midiNotes: notes, timbre: .feltRhodes, envelope: .sustainedKeys)
+                            }
                         }
                     }
                 }

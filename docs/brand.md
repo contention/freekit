@@ -106,7 +106,7 @@ An 8-point rhythm with a 4-point half step: `s1` (4), `s2` (8), `s3` (12), `s4` 
   - `.warning()` — `.warning` notification feedback for invalid moves or low time.
   - Call `FreeHaptics.prepare()` when a drag or rapid interaction begins.
   - Set `FreeHaptics.isEnabled` from `FreeSetting.haptics()` when offering a haptics toggle.
-- **Sound**: sound effects and music are welcome in games! FreeKit includes `FreeAudio.shared` — a lock-free real-time `.ambient` synthesizer (wooden taps, tile clacks, rotating marimba/Rhodes chords, celesta fanfares, coin chimes, clockwork ticks, velocity-scaled physics impacts, rally pings, bubbly pops, pentatonic keyboard notes/melodies, and custom procedural clips) that honours the Ring/Silent switch and mixes cleanly with other audio. Offer a sound toggle via `FreeSetting.soundEffects()` in global (`FreeGame.settings`) or mode settings and bind it to `FreeAudio.shared.isEnabled`.
+- **Sound**: sound effects and music are welcome in games! FreeKit includes `FreeAudio.shared` — a lock-free real-time `.ambient` synthesizer (wooden taps, tile clacks, rotating marimba/Rhodes chords, celesta fanfares, coin chimes, clockwork ticks, velocity-scaled physics impacts, rally pings, bubbly pops, custom procedural clips, plus a 20-voice polyphonic ADSR synth engine with `FreeScale`, `FreeEnvelope`, and `FreeSynthTimbre` so apps can craft their own generative music) that honours the Ring/Silent switch and mixes cleanly with other audio. Offer a sound toggle via `FreeSetting.soundEffects()` in global (`FreeGame.settings`) or mode settings and bind it to `FreeAudio.shared.isEnabled`.
 
 ## Iconography
 

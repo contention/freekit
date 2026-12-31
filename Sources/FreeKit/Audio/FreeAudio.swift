@@ -144,6 +144,7 @@ public final class FreeAudio {
     private var chimeCounter = 0
     private var placeCounter = 0
     private var snapCounter = 0
+    private var nextSynthVoiceID: UInt64 = 1
     private var rngState: UInt64 = 0xD6E8_FEB8_6659_FD93
     private var cooldownKeys = [UInt64](repeating: 0, count: 32)
     private var cooldownTimes = [CFTimeInterval](repeating: 0, count: 32)
@@ -254,6 +255,184 @@ public final class FreeAudio {
             delayFrames: delayFrames,
             state: mixerState
         )
+    }
+
+    // MARK: - Real-time generative synthesizer
+
+    /// Starts a live sustaining synthesizer voice tuned to `midi` (`60` = C4).
+    ///
+    /// The voice follows `envelope.attack` and `envelope.decay` into `envelope.sustainLevel`
+    /// and continues sounding until you call `noteOff(_:)` (at which point it fades smoothly
+    /// over `envelope.release` seconds). Returns `nil` if audio is currently disabled.
+    @discardableResult
+    public func noteOn(
+        midi: Double,
+        timbre: FreeSynthTimbre = .feltRhodes,
+        envelope: FreeEnvelope = .sustainedKeys,
+        volume: Float = 0.45,
+        pan: Float = 0
+    ) -> FreeAudioVoice? {
+        noteOn(
+            frequency: FreeScale.frequency(forMIDI: midi),
+            timbre: timbre,
+            envelope: envelope,
+            volume: volume,
+            pan: pan
+        )
+    }
+
+    /// Starts a live sustaining synthesizer voice at an exact `frequency` in Hz.
+    @discardableResult
+    public func noteOn(
+        frequency: Double,
+        timbre: FreeSynthTimbre = .feltRhodes,
+        envelope: FreeEnvelope = .sustainedKeys,
+        volume: Float = 0.45,
+        pan: Float = 0
+    ) -> FreeAudioVoice? {
+        guard isEnabled, frequency > 10 else { return nil }
+        ensureReadyForPlayback()
+        guard isEngineRunning, let mixerState else { return nil }
+
+        let id = allocateSynthVoiceID()
+        mixerState.pushSynth(FreeAudioSynthCommand(
+            kind: .noteOn,
+            voiceID: id,
+            frequency: frequency,
+            volume: max(0, volume),
+            pan: clampedPan(pan),
+            delayFrames: 0,
+            autoReleaseFrames: -1,
+            timbre: timbre,
+            envelope: envelope
+        ))
+        return FreeAudioVoice(id: id)
+    }
+
+    /// Transitions a live voice started by `noteOn(...)` into its `envelope.release` tail.
+    public func noteOff(_ voice: FreeAudioVoice) {
+        guard let mixerState, voice.id != 0 else { return }
+        mixerState.pushSynth(FreeAudioSynthCommand(kind: .noteOff, voiceID: voice.id))
+    }
+
+    /// Smoothly glides a live voice's pitch toward `midi` over `glideSeconds`.
+    public func setVoicePitch(_ voice: FreeAudioVoice, midi: Double, glideSeconds: Double = 0.04) {
+        setVoicePitch(voice, frequency: FreeScale.frequency(forMIDI: midi), glideSeconds: glideSeconds)
+    }
+
+    /// Smoothly glides a live voice's pitch toward `frequency` (Hz) over `glideSeconds`.
+    public func setVoicePitch(_ voice: FreeAudioVoice, frequency: Double, glideSeconds: Double = 0.04) {
+        guard let mixerState, voice.id != 0, frequency > 10 else { return }
+        mixerState.pushSynth(FreeAudioSynthCommand(
+            kind: .setPitch,
+            voiceID: voice.id,
+            frequency: frequency,
+            glideSeconds: max(0, glideSeconds)
+        ))
+    }
+
+    /// Smoothly updates a live voice's stereo pan position (`-0.65 ... +0.65`).
+    public func setVoicePan(_ voice: FreeAudioVoice, pan: Float) {
+        guard let mixerState, voice.id != 0 else { return }
+        mixerState.pushSynth(FreeAudioSynthCommand(kind: .setPan, voiceID: voice.id, pan: clampedPan(pan)))
+    }
+
+    /// Transitions every currently held synthesizer voice into its release tail (useful when
+    /// switching modes or cancelling touches).
+    public func releaseAllVoices() {
+        mixerState?.pushSynth(FreeAudioSynthCommand(kind: .releaseAll))
+    }
+
+    /// Plays a one-shot generative note with full control over pitch, timbre, ADSR envelope,
+    /// gate `hold` duration, stereo pan, and optional sample-accurate `delaySeconds`.
+    public func playNote(
+        midi: Double,
+        timbre: FreeSynthTimbre = .feltRhodes,
+        envelope: FreeEnvelope = .keys,
+        hold: Double = 0.08,
+        volume: Float = 0.45,
+        pan: Float = 0,
+        delaySeconds: Double = 0
+    ) {
+        playNote(
+            frequency: FreeScale.frequency(forMIDI: midi),
+            timbre: timbre,
+            envelope: envelope,
+            hold: hold,
+            volume: volume,
+            pan: pan,
+            delaySeconds: delaySeconds
+        )
+    }
+
+    /// Plays a one-shot generative note at an exact `frequency` in Hz.
+    public func playNote(
+        frequency: Double,
+        timbre: FreeSynthTimbre = .feltRhodes,
+        envelope: FreeEnvelope = .keys,
+        hold: Double = 0.08,
+        volume: Float = 0.45,
+        pan: Float = 0,
+        delaySeconds: Double = 0
+    ) {
+        guard isEnabled, frequency > 10 else { return }
+        ensureReadyForPlayback()
+        guard isEngineRunning, let mixerState else { return }
+
+        let id = allocateSynthVoiceID()
+        let delayFrames = max(0, Int((delaySeconds * sampleRate).rounded()))
+        let holdFrames = max(1, Int((max(envelope.attack, hold) * sampleRate).rounded()))
+        mixerState.pushSynth(FreeAudioSynthCommand(
+            kind: .noteOn,
+            voiceID: id,
+            frequency: frequency,
+            volume: max(0, volume),
+            pan: clampedPan(pan),
+            delayFrames: delayFrames,
+            autoReleaseFrames: holdFrames,
+            timbre: timbre,
+            envelope: envelope
+        ))
+    }
+
+    /// Plays a generative chord with optional gentle strumming (`strumSeconds`) and automatic
+    /// stereo spread across the chord's notes, sharing a single app-supplied timbre and envelope.
+    public func playChord(
+        midiNotes: [Double],
+        timbre: FreeSynthTimbre = .feltRhodes,
+        envelope: FreeEnvelope = .sustainedKeys,
+        hold: Double = 0.12,
+        strumSeconds: Double = 0.025,
+        volume: Float = 0.34,
+        pan: Float = 0,
+        spread: Float = 0.28
+    ) {
+        guard isEnabled, !midiNotes.isEmpty else { return }
+        ensureReadyForPlayback()
+        guard isEngineRunning else { return }
+
+        let count = midiNotes.count
+        let perNoteGain = volume / sqrt(Float(count))
+        for (index, midi) in midiNotes.enumerated() {
+            let fraction: Float = count > 1 ? (Float(index) / Float(count - 1)) * 2 - 1 : 0
+            let notePan = clampedPan(pan + fraction * spread)
+            playNote(
+                midi: midi,
+                timbre: timbre,
+                envelope: envelope,
+                hold: hold,
+                volume: perNoteGain,
+                pan: notePan,
+                delaySeconds: Double(index) * max(0, strumSeconds)
+            )
+        }
+    }
+
+    private func allocateSynthVoiceID() -> UInt64 {
+        let id = nextSynthVoiceID
+        nextSynthVoiceID &+= 1
+        if nextSynthVoiceID == 0 { nextSynthVoiceID = 1 }
+        return id
     }
 
     // MARK: - Puzzle & arcade voices
@@ -1010,7 +1189,7 @@ public final class FreeAudio {
         }
 
         let format = AVAudioFormat(standardFormatWithSampleRate: resolvedRate, channels: 2)!
-        let state = FreeAudioMixerState(initialClips: initialClips)
+        let state = FreeAudioMixerState(initialClips: initialClips, sampleRate: resolvedRate)
         mixerState = state
 
         let node = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
