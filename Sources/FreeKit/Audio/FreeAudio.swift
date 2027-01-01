@@ -68,6 +68,21 @@ public final class FreeAudio {
         }
     }
 
+    /// Warm stereo cross-delay ambience send (`0...1`, defaults to `0` = off).
+    /// High-passes below ~190 Hz so kicks and sub-bass remain tight while melodies,
+    /// chords, and upper percussion bloom in stereo space.
+    public var ambience: Float = 0 {
+        didSet {
+            let clamped = min(max(ambience, 0), 1)
+            if clamped != ambience {
+                ambience = clamped
+                return
+            }
+            guard clamped != oldValue else { return }
+            mixerState?.pushSynth(FreeAudioSynthCommand(kind: .setAmbience, volume: clamped))
+        }
+    }
+
     private static let logger = Logger(subsystem: "com.contention.freekit", category: "Audio")
 
     private static let clackTiers = 8
@@ -106,6 +121,7 @@ public final class FreeAudio {
     private var isConfigured = false
     private var isEngineRunning = false
     private var wantsPhysicsBank = false
+    private var wantsDrumBank = false
 
     // Core arcade/puzzle clip indices (always built at startup).
     private var snapClips: [Int] = []
@@ -131,6 +147,17 @@ public final class FreeAudio {
     private var scaleNoteClip = -1
     private var chordBloomClip = -1
     private var melodyChimeClip = -1
+
+    // Lazy procedural drum kit bank (19 velocity-tiered mono clips).
+    private var drumBankLoaded = false
+    private var drumKickStart = -1
+    private var drumSnareStart = -1
+    private var drumClosedHatStart = -1
+    private var drumOpenHatStart = -1
+    private var drumClapStart = -1
+    private var drumTomStart = -1
+    private var drumRimStart = -1
+    private var drumShakerStart = -1
 
     // Lazily cached melodic voices (keyed by quantized MIDI/sustain/brightness).
     private var voiceCache: [String: Int] = [:]
@@ -180,16 +207,23 @@ public final class FreeAudio {
     // MARK: - Lifecycle & spatial helpers
 
     /// Configures the `.ambient` audio session, warms up the audio engine, and synthesizes core
-    /// buffers. Pass `includePhysics: true` in physics-heavy games to pre-warm the velocity-tiered
-    /// collision bank up front (otherwise it is synthesized lazily on first physics sound).
-    public func prepare(includePhysics: Bool = false) {
+    /// buffers. Pass `includePhysics: true` in physics-heavy games or `includeDrums: true` in
+    /// rhythm/generative music apps to pre-warm those banks up front (otherwise they synthesize
+    /// lazily on first use).
+    public func prepare(includePhysics: Bool = false, includeDrums: Bool = false) {
         if includePhysics {
             wantsPhysicsBank = true
+        }
+        if includeDrums {
+            wantsDrumBank = true
         }
         guard isEnabled else { return }
         configureIfNeeded()
         if includePhysics {
             ensurePhysicsBankLoaded()
+        }
+        if includeDrums {
+            ensureDrumBankLoaded()
         }
         startEngineIfNeeded()
     }
@@ -335,6 +369,86 @@ public final class FreeAudio {
     public func setVoicePan(_ voice: FreeAudioVoice, pan: Float) {
         guard let mixerState, voice.id != 0 else { return }
         mixerState.pushSynth(FreeAudioSynthCommand(kind: .setPan, voiceID: voice.id, pan: clampedPan(pan)))
+    }
+
+    /// Smoothly glides a live voice's amplitude toward `volume` over `glideSeconds`.
+    public func setVoiceVolume(_ voice: FreeAudioVoice, volume: Float, glideSeconds: Double = 0.04) {
+        guard let mixerState, voice.id != 0 else { return }
+        mixerState.pushSynth(FreeAudioSynthCommand(
+            kind: .setVolume,
+            voiceID: voice.id,
+            volume: max(0, volume),
+            glideSeconds: max(0, glideSeconds)
+        ))
+    }
+
+    /// Smoothly glides a live voice's low-pass filter openness (`0.05...1.0`) over `glideSeconds`.
+    public func setVoiceBrightness(_ voice: FreeAudioVoice, brightness: Double, glideSeconds: Double = 0.05) {
+        guard let mixerState, voice.id != 0 else { return }
+        mixerState.pushSynth(FreeAudioSynthCommand(
+            kind: .setBrightness,
+            voiceID: voice.id,
+            brightness: min(max(brightness, 0.05), 1.0),
+            glideSeconds: max(0, glideSeconds)
+        ))
+    }
+
+    /// Plays a procedural drum or percussion hit with velocity-responsive timbre and dynamics.
+    ///
+    /// - Parameters:
+    ///   - voice: The drum kit piece (`.kick`, `.snare`, `.closedHat`, `.openHat`, `.clap`, `.tom`, `.rim`, `.shaker`).
+    ///   - velocity: Hit intensity (`0...1`), scaling both loudness and brightness/punch.
+    ///   - pan: Stereo placement (`-0.65 ... +0.65`).
+    ///   - pitch: Playback rate multiplier (`0.5...2.0`), especially expressive on `.tom`, `.rim`, and `.snare`.
+    ///   - delaySeconds: Optional sample-accurate scheduling offset.
+    public func playDrum(
+        _ voice: FreeDrumVoice,
+        velocity: Float = 0.8,
+        pan: Float = 0,
+        pitch: Float = 1.0,
+        delaySeconds: Double = 0
+    ) {
+        let clampedVel = min(max(velocity, 0), 1)
+        guard isEnabled, clampedVel >= 0.03 else { return }
+        ensureDrumsReady()
+        guard isEngineRunning, let mixerState else { return }
+
+        let (start, tiers, baseGain): (Int, Int, Float)
+        switch voice {
+        case .kick:
+            (start, tiers, baseGain) = (drumKickStart, 3, 0.86)
+        case .snare:
+            (start, tiers, baseGain) = (drumSnareStart, 3, 0.68)
+        case .closedHat:
+            (start, tiers, baseGain) = (drumClosedHatStart, 3, 0.44)
+        case .openHat:
+            (start, tiers, baseGain) = (drumOpenHatStart, 2, 0.42)
+        case .clap:
+            (start, tiers, baseGain) = (drumClapStart, 2, 0.54)
+        case .tom:
+            (start, tiers, baseGain) = (drumTomStart, 2, 0.72)
+        case .rim:
+            (start, tiers, baseGain) = (drumRimStart, 2, 0.52)
+        case .shaker:
+            (start, tiers, baseGain) = (drumShakerStart, 2, 0.36)
+        }
+        guard start >= 0 else { return }
+
+        let tier = tierIndex(sharpness: Double(clampedVel), count: tiers)
+        let volume = baseGain * (0.14 + 0.86 * pow(clampedVel, 1.25))
+        let clampedPitch = min(max(pitch, 0.5), 2.0)
+        // Tiny organic pitch humanization (+/- 1.2%) so repeated wall bounces never sound robotic.
+        let microJitter = Float(0.988 + 0.024 * nextRandomUnit())
+        let delayFrames = max(0, Int((delaySeconds * sampleRate).rounded()))
+
+        enqueueMono(
+            clipIndex: start + tier,
+            volume: volume,
+            pan: clampedPan(pan),
+            rate: clampedPitch * microJitter,
+            delayFrames: delayFrames,
+            state: mixerState
+        )
     }
 
     /// Transitions every currently held synthesizer voice into its release tail (useful when
@@ -1049,16 +1163,25 @@ public final class FreeAudio {
 
     private func ensureReadyForPlayback() {
         if !isEngineRunning {
-            prepare(includePhysics: wantsPhysicsBank)
+            prepare(includePhysics: wantsPhysicsBank, includeDrums: wantsDrumBank)
         }
     }
 
     private func ensurePhysicsReady() {
         wantsPhysicsBank = true
         if !isEngineRunning {
-            prepare(includePhysics: true)
+            prepare(includePhysics: true, includeDrums: wantsDrumBank)
         } else if !physicsBankLoaded {
             ensurePhysicsBankLoaded()
+        }
+    }
+
+    private func ensureDrumsReady() {
+        wantsDrumBank = true
+        if !isEngineRunning {
+            prepare(includePhysics: wantsPhysicsBank, includeDrums: true)
+        } else if !drumBankLoaded {
+            ensureDrumBankLoaded()
         }
     }
 
@@ -1104,9 +1227,18 @@ public final class FreeAudio {
         scaleNoteClip = -1
         chordBloomClip = -1
         melodyChimeClip = -1
+        drumBankLoaded = false
+        drumKickStart = -1
+        drumSnareStart = -1
+        drumClosedHatStart = -1
+        drumOpenHatStart = -1
+        drumClapStart = -1
+        drumTomStart = -1
+        drumRimStart = -1
+        drumShakerStart = -1
 
         var initialClips: [FreeAudioClipBuffer] = []
-        initialClips.reserveCapacity(wantsPhysicsBank ? 140 : 28)
+        initialClips.reserveCapacity((wantsPhysicsBank ? 140 : 28) + (wantsDrumBank ? 20 : 0))
 
         snapClips = [0.97, 1.0, 1.04].map { mult in
             let idx = initialClips.count
@@ -1182,6 +1314,13 @@ public final class FreeAudio {
             physicsBankLoaded = true
         }
 
+        if wantsDrumBank {
+            let drumClips = buildDrumBankBuffers(sampleRate: resolvedRate)
+            assignDrumBankOffsets(startingAt: initialClips.count)
+            initialClips.append(contentsOf: drumClips)
+            drumBankLoaded = true
+        }
+
         customClipIndices = customGenerators.map { generator in
             let idx = initialClips.count
             initialClips.append(FreeAudioClipBuffer(mono: generator(resolvedRate)))
@@ -1190,6 +1329,9 @@ public final class FreeAudio {
 
         let format = AVAudioFormat(standardFormatWithSampleRate: resolvedRate, channels: 2)!
         let state = FreeAudioMixerState(initialClips: initialClips, sampleRate: resolvedRate)
+        if ambience > 0.001 {
+            state.pushSynth(FreeAudioSynthCommand(kind: .setAmbience, volume: ambience))
+        }
         mixerState = state
 
         let node = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
@@ -1210,6 +1352,57 @@ public final class FreeAudio {
         guard let start = mixerState.appendClips(buffers) else { return }
         assignPhysicsBankOffsets(startingAt: start)
         physicsBankLoaded = true
+    }
+
+    private func ensureDrumBankLoaded() {
+        guard !drumBankLoaded, let mixerState else { return }
+        let buffers = buildDrumBankBuffers(sampleRate: sampleRate)
+        guard let start = mixerState.appendClips(buffers) else { return }
+        assignDrumBankOffsets(startingAt: start)
+        drumBankLoaded = true
+    }
+
+    private func buildDrumBankBuffers(sampleRate: Double) -> [FreeAudioClipBuffer] {
+        var clips: [FreeAudioClipBuffer] = []
+        clips.reserveCapacity(19)
+
+        for s in [0.18, 0.55, 0.95] {
+            clips.append(FreeAudioSynthesis.makeDrumKick(sampleRate: sampleRate, sharpness: s))
+        }
+        for s in [0.18, 0.55, 0.95] {
+            clips.append(FreeAudioSynthesis.makeDrumSnare(sampleRate: sampleRate, sharpness: s))
+        }
+        for s in [0.20, 0.55, 0.95] {
+            clips.append(FreeAudioSynthesis.makeDrumHiHat(sampleRate: sampleRate, sharpness: s, open: false))
+        }
+        for s in [0.35, 0.85] {
+            clips.append(FreeAudioSynthesis.makeDrumHiHat(sampleRate: sampleRate, sharpness: s, open: true))
+        }
+        for s in [0.30, 0.85] {
+            clips.append(FreeAudioSynthesis.makeDrumClap(sampleRate: sampleRate, sharpness: s))
+        }
+        for s in [0.25, 0.85] {
+            clips.append(FreeAudioSynthesis.makeDrumTom(sampleRate: sampleRate, sharpness: s))
+        }
+        for s in [0.25, 0.85] {
+            clips.append(FreeAudioSynthesis.makeDrumRim(sampleRate: sampleRate, sharpness: s))
+        }
+        for s in [0.25, 0.85] {
+            clips.append(FreeAudioSynthesis.makeDrumShaker(sampleRate: sampleRate, sharpness: s))
+        }
+        return clips
+    }
+
+    private func assignDrumBankOffsets(startingAt start: Int) {
+        var cursor = start
+        drumKickStart = cursor; cursor += 3
+        drumSnareStart = cursor; cursor += 3
+        drumClosedHatStart = cursor; cursor += 3
+        drumOpenHatStart = cursor; cursor += 2
+        drumClapStart = cursor; cursor += 2
+        drumTomStart = cursor; cursor += 2
+        drumRimStart = cursor; cursor += 2
+        drumShakerStart = cursor
     }
 
     private func buildPhysicsBankBuffers(sampleRate: Double) -> [FreeAudioClipBuffer] {

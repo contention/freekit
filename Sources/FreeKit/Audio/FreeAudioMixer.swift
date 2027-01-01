@@ -38,7 +38,7 @@ struct FreeAudioVoiceCommand {
     var delayFrames: Int = 0
 }
 
-/// Trigger/modulation command for a real-time polyphonic synth voice.
+/// Trigger/modulation command for a real-time polyphonic synth voice or master ambience.
 struct FreeAudioSynthCommand {
     enum Kind: UInt8 {
         case none
@@ -46,6 +46,9 @@ struct FreeAudioSynthCommand {
         case noteOff
         case setPitch
         case setPan
+        case setVolume
+        case setBrightness
+        case setAmbience
         case releaseAll
     }
 
@@ -54,6 +57,7 @@ struct FreeAudioSynthCommand {
     var frequency: Double = 440
     var volume: Float = 0
     var pan: Float = 0
+    var brightness: Double = 1.0
     var delayFrames: Int = 0
     var autoReleaseFrames: Int = -1
     var glideSeconds: Double = 0
@@ -89,17 +93,54 @@ private struct FreeAudioActiveSynthVoice {
     var glideCoeff: Double = 1.0
 
     var volume: Float = 0
-    var gainL: Float = 0
-    var gainR: Float = 0
-    var targetGainL: Float = 0
-    var targetGainR: Float = 0
+    var targetVolume: Float = 0
+    var volumeGlideCoeff: Float = 1.0
+    var panCos: Float = 0.70710678
+    var panSin: Float = 0.70710678
+    var targetPanCos: Float = 0.70710678
+    var targetPanSin: Float = 0.70710678
 
     var phaseL: Double = 0
     var phaseR: Double = 0
+    var phaseSub: Double = 0
     var phase2: Double = 0
     var phase3: Double = 0
     var phase4: Double = 0
     var tremoloPhase: Double = 0
+
+    var subWeight: Double = 0
+    var sawMix: Double = 0
+    var brightness: Double = 1.0
+    var targetBrightness: Double = 1.0
+    var brightnessGlideCoeff: Double = 1.0
+    var filterResonance: Double = 0
+    var filterEnvAmount: Double = 0
+    var filterEnv: Double = 1.0
+    var filterEnvDecayMul: Double = 1.0
+    var svfLowL: Double = 0
+    var svfBandL: Double = 0
+    var svfLowR: Double = 0
+    var svfBandR: Double = 0
+
+    var vibratoPhase: Double = 0
+    var vibratoRate: Double = 0
+    var vibratoDepth: Double = 0
+    var vibratoRamp: Double = 0
+    var vibratoRampStep: Double = 0
+
+    var breathNoise: Double = 0
+    var noiseState: UInt64 = 0x9E37_79B9_7F4A_7C15
+    var breathLp: Double = 0
+
+    var formantMix: Double = 0
+    var f1LowL: Double = 0
+    var f1BandL: Double = 0
+    var f1LowR: Double = 0
+    var f1BandR: Double = 0
+    var f2LowL: Double = 0
+    var f2BandL: Double = 0
+    var f2LowR: Double = 0
+    var f2BandR: Double = 0
 
     var h2Weight: Double = 0
     var h3Weight: Double = 0
@@ -124,6 +165,22 @@ private struct FreeAudioActiveSynthVoice {
     var decayMul: Double = 1
     var sustainLevel: Double = 0.5
     var releaseMul: Double = 1
+}
+
+/// Real-time Karplus–Strong plucked string voice backed by a fixed slice inside `stringBuffers`.
+private struct FreeAudioStringVoice {
+    var active: Bool = false
+    var age: UInt64 = 0
+    var delayFrames: Int = 0
+    var remainingFrames: Int = 0
+    var writeIndex: Int = 0
+    var delayLength: Double = 100
+    var damping: Float = 0.28
+    var feedbackGain: Float = 0.994
+    var prevSample: Float = 0
+    var bodyLp: Float = 0
+    var gainL: Float = 0
+    var gainR: Float = 0
 }
 
 private struct FreeAudioClipDescriptor {
@@ -197,7 +254,9 @@ private struct FreeAudioPendingState {
 ///   are freed in `deinit` only after `AVAudioEngine` has stopped and detached the node.
 final class FreeAudioMixerState: @unchecked Sendable {
     static let maxVoices = 32
-    static let maxSynthVoices = 20
+    static let maxSynthVoices = 28
+    static let maxStringVoices = 12
+    static let stringBufferSize = 1024 // Power of 2 for bitmask wrapping; down to ~47 Hz at 48 kHz
     static let maxClips = 512
 
     private let sampleRate: Double
@@ -213,6 +272,9 @@ final class FreeAudioMixerState: @unchecked Sendable {
     private var audioClips = [FreeAudioClipDescriptor](repeating: FreeAudioClipDescriptor(), count: maxClips)
     private var voices = [FreeAudioActiveVoice](repeating: FreeAudioActiveVoice(), count: maxVoices)
     private var synthVoices = [FreeAudioActiveSynthVoice](repeating: FreeAudioActiveSynthVoice(), count: maxSynthVoices)
+    private var stringVoices = [FreeAudioStringVoice](repeating: FreeAudioStringVoice(), count: maxStringVoices)
+    private var stringBuffers = [Float](repeating: 0, count: maxStringVoices * stringBufferSize)
+    private var stringRngState: UInt64 = 0x517C_C1B7_2722_0A95
     private var stagedCommands = [FreeAudioVoiceCommand](
         repeating: FreeAudioVoiceCommand(),
         count: FreeAudioPendingState.commandCapacity
@@ -223,10 +285,38 @@ final class FreeAudioMixerState: @unchecked Sendable {
     )
     private var voiceAgeCounter: UInt64 = 0
 
+    // Optional warm stereo cross-delay ambience bus (pre-allocated once, zero audio-thread allocs).
+    private var ambienceLevel: Float = 0
+    private var delayBufferL: [Float]
+    private var delayBufferR: [Float]
+    private let delayTapL: Int
+    private let delayTapR: Int
+    private let delayEarlyL: Int
+    private let delayEarlyR: Int
+    private var delayWriteIndex = 0
+    private var delayHpStateL: Float = 0
+    private var delayHpStateR: Float = 0
+    private var delayLpStateL: Float = 0
+    private var delayLpStateR: Float = 0
+    private let delayHpAlpha: Float
+    private let delayLpAlpha: Float
+    private var delayActiveFrames = 0
+
     init(initialClips: [FreeAudioClipBuffer] = [], sampleRate: Double = 48_000) {
         self.sampleRate = sampleRate > 0 ? sampleRate : 48_000
         self.twoPiOverSR = (2.0 * .pi) / self.sampleRate
         self.panSmoothing = Float(1.0 - exp(-1.0 / (0.008 * self.sampleRate)))
+        let tapL = max(64, Int((0.193 * self.sampleRate).rounded()))
+        let tapR = max(64, Int((0.289 * self.sampleRate).rounded()))
+        let bufLen = max(tapL, tapR) + 64
+        self.delayTapL = tapL
+        self.delayTapR = tapR
+        self.delayEarlyL = max(32, Int((0.029 * self.sampleRate).rounded()))
+        self.delayEarlyR = max(32, Int((0.047 * self.sampleRate).rounded()))
+        self.delayBufferL = [Float](repeating: 0, count: bufLen)
+        self.delayBufferR = [Float](repeating: 0, count: bufLen)
+        self.delayHpAlpha = Float(1.0 - exp(-2.0 * .pi * 190.0 / self.sampleRate))
+        self.delayLpAlpha = Float(1.0 - exp(-2.0 * .pi * 3100.0 / self.sampleRate))
         ownedBuffers.reserveCapacity(initialClips.count * 2)
         for buffer in initialClips {
             guard nextClipIndex < Self.maxClips else { break }
@@ -330,6 +420,10 @@ final class FreeAudioMixerState: @unchecked Sendable {
             for i in 0..<Self.maxSynthVoices {
                 synthVoices[i].voiceID = 0
             }
+            for i in 0..<Self.maxStringVoices {
+                stringVoices[i].active = false
+            }
+            clearDelayBus()
         }
 
         for i in 0..<drained.clipCount {
@@ -352,14 +446,27 @@ final class FreeAudioMixerState: @unchecked Sendable {
         if renderSynthVoices(frameCount: frameCount, leftPtr: leftPtr, rightPtr: rightPtr) {
             anyActive = true
         }
+        if renderStringVoices(frameCount: frameCount, leftPtr: leftPtr, rightPtr: rightPtr) {
+            anyActive = true
+        }
 
-        // Gentle soft-clip guard when many voices overlap simultaneously.
+        if ambienceLevel > 0.001 || delayActiveFrames > 0 {
+            if applyStereoAmbience(frameCount: frameCount, leftPtr: leftPtr, rightPtr: rightPtr, dryActive: anyActive) {
+                anyActive = true
+            }
+        }
+
+        // Gentle soft-clip & non-finite safety guard when many voices overlap simultaneously.
         if anyActive {
             for i in 0..<frameCount {
-                let l = leftPtr[i]
-                let r = rightPtr[i]
-                if l > 0.85 || l < -0.85 { leftPtr[i] = tanh(l) }
-                if r > 0.85 || r < -0.85 { rightPtr[i] = tanh(r) }
+                var l = leftPtr[i]
+                var r = rightPtr[i]
+                if !l.isFinite { l = 0 }
+                if !r.isFinite { r = 0 }
+                if l > 0.85 || l < -0.85 { l = tanh(l) }
+                if r > 0.85 || r < -0.85 { r = tanh(r) }
+                leftPtr[i] = l
+                rightPtr[i] = r
             }
         }
     }
@@ -498,11 +605,21 @@ final class FreeAudioMixerState: @unchecked Sendable {
 
             anyActive = true
             var voice = synthVoices[v]
+            let hasSub = voice.subWeight > 1e-4
+            let hasSaw = voice.sawMix > 1e-4
             let hasH2 = voice.h2Weight > 1e-4
             let hasH3 = voice.h3Weight > 1e-4
             let hasH4 = voice.h4Weight > 1e-4
             let hasTremolo = voice.tremoloRate > 0 && voice.tremoloDepth > 1e-4
+            let hasVibrato = voice.vibratoRate > 0 && voice.vibratoDepth > 1e-5
+            let hasBreath = voice.breathNoise > 1e-4
+            let hasFormants = voice.formantMix > 1e-4
             let tremoloStep = voice.tremoloRate * twoPiOverSR
+            let vibratoStep = voice.vibratoRate * twoPiOverSR
+            let invSR = 1.0 / sampleRate
+            let maxFilterCutoff = sampleRate * 0.34
+            // Damping `k` for TPT ZDF-SVF: 2.0 (critically damped) down to 0.75 (warm resonance).
+            let svfK = max(0.75, 2.0 - 1.60 * voice.filterResonance)
 
             var alive = true
             var i = outStart
@@ -545,19 +662,25 @@ final class FreeAudioMixerState: @unchecked Sendable {
                 }
                 if !alive { break }
 
-                // Smooth pitch glide & attack hammer settle.
+                // Smooth pitch glide, attack settle, and organic pitch vibrato.
                 if voice.frequency != voice.targetFrequency {
                     voice.frequency += (voice.targetFrequency - voice.frequency) * voice.glideCoeff
                     if abs(voice.frequency - voice.targetFrequency) < 0.01 {
                         voice.frequency = voice.targetFrequency
                     }
                 }
-                let f: Double
+                var f = voice.frequency
                 if voice.bendAmount > 0 && voice.bendEnv > 1e-4 {
-                    f = voice.frequency * (1.0 + voice.bendAmount * voice.bendEnv)
+                    f *= (1.0 + voice.bendAmount * voice.bendEnv)
                     voice.bendEnv *= voice.bendDecayMul
-                } else {
-                    f = voice.frequency
+                }
+                if hasVibrato {
+                    voice.vibratoPhase += vibratoStep
+                    if voice.vibratoPhase >= twoPi { voice.vibratoPhase -= twoPi }
+                    if voice.vibratoRamp < 1.0 {
+                        voice.vibratoRamp = min(1.0, voice.vibratoRamp + voice.vibratoRampStep)
+                    }
+                    f *= (1.0 + sin(voice.vibratoPhase) * voice.vibratoDepth * voice.vibratoRamp)
                 }
 
                 let step = f * twoPiOverSR
@@ -566,7 +689,36 @@ final class FreeAudioMixerState: @unchecked Sendable {
                 if voice.phaseL >= twoPi { voice.phaseL -= twoPi }
                 if voice.phaseR >= twoPi { voice.phaseR -= twoPi }
 
+                let sinL = sin(voice.phaseL)
+                let sinR = sin(voice.phaseR)
+
+                var baseL = sinL
+                var baseR = sinR
+                if hasSaw {
+                    // Alias-free warm 4-harmonic saw blend using exact trig multiples.
+                    let cosL = cos(voice.phaseL)
+                    let cosR = cos(voice.phaseR)
+                    let sin2L = 2.0 * sinL * cosL
+                    let sin2R = 2.0 * sinR * cosR
+                    let cos2L = cosL * cosL - sinL * sinL
+                    let cos2R = cosR * cosR - sinR * sinR
+                    let sin3L = sin2L * cosL + cos2L * sinL
+                    let sin3R = sin2R * cosR + cos2R * sinR
+                    let sin4L = 2.0 * sin2L * cos2L
+                    let sin4R = 2.0 * sin2R * cos2R
+                    let sawL = (sinL + 0.50 * sin2L + 0.33 * sin3L + 0.22 * sin4L) * 0.62
+                    let sawR = (sinR + 0.50 * sin2R + 0.33 * sin3R + 0.22 * sin4R) * 0.62
+                    let m = voice.sawMix
+                    baseL = sinL * (1.0 - m) + sawL * m
+                    baseR = sinR * (1.0 - m) + sawR * m
+                }
+
                 var overtones = 0.0
+                if hasSub {
+                    voice.phaseSub += step * 0.5
+                    if voice.phaseSub >= twoPi { voice.phaseSub -= twoPi }
+                    overtones += sin(voice.phaseSub) * voice.subWeight
+                }
                 if hasH2 && voice.h2Env > 1e-4 {
                     voice.phase2 += step * 2.0
                     if voice.phase2 >= twoPi { voice.phase2 -= twoPi }
@@ -585,6 +737,102 @@ final class FreeAudioMixerState: @unchecked Sendable {
                     overtones += sin(voice.phase4) * voice.h4Weight * voice.h4Env
                     voice.h4Env *= voice.h4DecayMul
                 }
+                if hasBreath {
+                    voice.noiseState = voice.noiseState &* 6364136223846793005 &+ 1
+                    let white = Double(Int64(bitPattern: voice.noiseState) >> 33) / Double(Int32.max)
+                    voice.breathLp += (white - voice.breathLp) * 0.28
+                    let airBoost = 1.0 + 1.4 * voice.filterEnv
+                    overtones += voice.breathLp * voice.breathNoise * airBoost
+                }
+
+                var sigL = baseL * 0.68 + overtones
+                var sigR = baseR * 0.68 + overtones
+
+                // Unconditionally stable 2-pole trapezoidal (TPT / ZDF) resonant SVF low-pass filter.
+                if voice.brightness != voice.targetBrightness {
+                    voice.brightness += (voice.targetBrightness - voice.brightness) * voice.brightnessGlideCoeff
+                    if abs(voice.brightness - voice.targetBrightness) < 0.0005 {
+                        voice.brightness = voice.targetBrightness
+                    }
+                }
+                if voice.filterEnv > 1e-4 {
+                    voice.filterEnv *= voice.filterEnvDecayMul
+                }
+                let effectiveBrightness = min(1.0, voice.brightness + voice.filterEnvAmount * voice.filterEnv)
+                if effectiveBrightness < 0.985 || voice.filterResonance > 0.01 {
+                    let cutoffHz = min(maxFilterCutoff, 180.0 * pow(56.0, effectiveBrightness))
+                    let g = tan(.pi * cutoffHz * invSR)
+                    let a1 = 1.0 / (1.0 + g * (g + svfK))
+                    let a2 = g * a1
+                    let a3 = g * a2
+
+                    let v3L = sigL - voice.svfLowL
+                    let v1L = a1 * voice.svfBandL + a2 * v3L
+                    let v2L = voice.svfLowL + a2 * voice.svfBandL + a3 * v3L
+                    voice.svfBandL = 2.0 * v1L - voice.svfBandL
+                    voice.svfLowL = 2.0 * v2L - voice.svfLowL
+
+                    let v3R = sigR - voice.svfLowR
+                    let v1R = a1 * voice.svfBandR + a2 * v3R
+                    let v2R = voice.svfLowR + a2 * voice.svfBandR + a3 * v3R
+                    voice.svfBandR = 2.0 * v1R - voice.svfBandR
+                    voice.svfLowR = 2.0 * v2R - voice.svfLowR
+
+                    sigL = v2L
+                    sigR = v2R
+                }
+
+                // Optional dual-formant vocal tract resonator morphing smoothly "Ooh" <-> "Aah".
+                if hasFormants {
+                    let vowel = min(max((effectiveBrightness - 0.12) / 0.82, 0), 1)
+                    let f1Hz = min(maxFilterCutoff, 330.0 + 380.0 * vowel)
+                    let f2Hz = min(maxFilterCutoff, 780.0 + 440.0 * vowel)
+
+                    let g1 = tan(.pi * f1Hz * invSR)
+                    let k1 = 0.38
+                    let a11 = 1.0 / (1.0 + g1 * (g1 + k1))
+                    let a12 = g1 * a11
+                    let a13 = g1 * a12
+
+                    let g2 = tan(.pi * f2Hz * invSR)
+                    let k2 = 0.46
+                    let a21 = 1.0 / (1.0 + g2 * (g2 + k2))
+                    let a22 = g2 * a21
+                    let a23 = g2 * a22
+
+                    let srcL = baseL * 0.72 + overtones
+                    let srcR = baseR * 0.72 + overtones
+
+                    let f1v3L = srcL - voice.f1LowL
+                    let f1v1L = a11 * voice.f1BandL + a12 * f1v3L
+                    let f1v2L = voice.f1LowL + a12 * voice.f1BandL + a13 * f1v3L
+                    voice.f1BandL = 2.0 * f1v1L - voice.f1BandL
+                    voice.f1LowL = 2.0 * f1v2L - voice.f1LowL
+
+                    let f1v3R = srcR - voice.f1LowR
+                    let f1v1R = a11 * voice.f1BandR + a12 * f1v3R
+                    let f1v2R = voice.f1LowR + a12 * voice.f1BandR + a13 * f1v3R
+                    voice.f1BandR = 2.0 * f1v1R - voice.f1BandR
+                    voice.f1LowR = 2.0 * f1v2R - voice.f1LowR
+
+                    let f2v3L = srcL - voice.f2LowL
+                    let f2v1L = a21 * voice.f2BandL + a22 * f2v3L
+                    let f2v2L = voice.f2LowL + a22 * voice.f2BandL + a23 * f2v3L
+                    voice.f2BandL = 2.0 * f2v1L - voice.f2BandL
+                    voice.f2LowL = 2.0 * f2v2L - voice.f2LowL
+
+                    let f2v3R = srcR - voice.f2LowR
+                    let f2v1R = a21 * voice.f2BandR + a22 * f2v3R
+                    let f2v2R = voice.f2LowR + a22 * voice.f2BandR + a23 * f2v3R
+                    voice.f2BandR = 2.0 * f2v1R - voice.f2BandR
+                    voice.f2LowR = 2.0 * f2v2R - voice.f2LowR
+
+                    let vocalL = sinL * 0.20 + f1v1L * 0.72 + f2v1L * 0.44
+                    let vocalR = sinR * 0.20 + f1v1R * 0.72 + f2v1R * 0.44
+                    let fm = voice.formantMix
+                    sigL = sigL * (1.0 - fm) + vocalL * fm
+                    sigR = sigR * (1.0 - fm) + vocalR * fm
+                }
 
                 var amp = voice.envLevel
                 if hasTremolo {
@@ -593,15 +841,21 @@ final class FreeAudioMixerState: @unchecked Sendable {
                     amp *= 1.0 - voice.tremoloDepth * (0.5 - 0.5 * sin(voice.tremoloPhase))
                 }
 
-                let rawL = (sin(voice.phaseL) * 0.68 + overtones) * amp
-                let rawR = (sin(voice.phaseR) * 0.68 + overtones) * amp
+                // Smooth independent volume & stereo pan transitions to avoid zipper noise.
+                if voice.volume != voice.targetVolume {
+                    voice.volume += (voice.targetVolume - voice.volume) * voice.volumeGlideCoeff
+                    if abs(voice.volume - voice.targetVolume) < 0.0002 {
+                        voice.volume = voice.targetVolume
+                    }
+                }
+                voice.panCos += (voice.targetPanCos - voice.panCos) * panAlpha
+                voice.panSin += (voice.targetPanSin - voice.panSin) * panAlpha
 
-                // Smooth stereo pan transitions to avoid zipper noise.
-                voice.gainL += (voice.targetGainL - voice.gainL) * panAlpha
-                voice.gainR += (voice.targetGainR - voice.gainR) * panAlpha
+                let gainL = voice.panCos * voice.volume
+                let gainR = voice.panSin * voice.volume
 
-                leftPtr[i] += Float(rawL) * voice.gainL
-                rightPtr[i] += Float(rawR) * voice.gainR
+                leftPtr[i] += Float(sigL * amp) * gainL
+                rightPtr[i] += Float(sigR * amp) * gainR
                 i += 1
             }
 
@@ -621,7 +875,11 @@ final class FreeAudioMixerState: @unchecked Sendable {
         case .none:
             return
         case .noteOn:
-            activateSynthVoice(command)
+            if command.timbre.physicalString {
+                activateStringVoice(command)
+            } else {
+                activateSynthVoice(command)
+            }
         case .noteOff:
             for i in 0..<Self.maxSynthVoices where synthVoices[i].voiceID == command.voiceID {
                 synthVoices[i].autoReleaseFrames = -1
@@ -640,8 +898,31 @@ final class FreeAudioMixerState: @unchecked Sendable {
             let cosA = cos(angle)
             let sinA = sin(angle)
             for i in 0..<Self.maxSynthVoices where synthVoices[i].voiceID == command.voiceID {
-                synthVoices[i].targetGainL = cosA * synthVoices[i].volume
-                synthVoices[i].targetGainR = sinA * synthVoices[i].volume
+                synthVoices[i].targetPanCos = cosA
+                synthVoices[i].targetPanSin = sinA
+            }
+        case .setVolume:
+            let coeff = command.glideSeconds > 0.001
+                ? Float(1.0 - exp(-1.0 / ((command.glideSeconds / 3.0) * sampleRate)))
+                : 1.0
+            let clamped = max(0, command.volume)
+            for i in 0..<Self.maxSynthVoices where synthVoices[i].voiceID == command.voiceID {
+                synthVoices[i].targetVolume = clamped
+                synthVoices[i].volumeGlideCoeff = coeff
+            }
+        case .setBrightness:
+            let coeff = command.glideSeconds > 0.001
+                ? (1.0 - exp(-1.0 / ((command.glideSeconds / 3.0) * sampleRate)))
+                : 1.0
+            let clamped = min(max(command.brightness, 0.05), 1.0)
+            for i in 0..<Self.maxSynthVoices where synthVoices[i].voiceID == command.voiceID {
+                synthVoices[i].targetBrightness = clamped
+                synthVoices[i].brightnessGlideCoeff = coeff
+            }
+        case .setAmbience:
+            ambienceLevel = min(max(command.volume, 0), 1)
+            if ambienceLevel <= 0.001 {
+                clearDelayBus()
             }
         case .releaseAll:
             for i in 0..<Self.maxSynthVoices where synthVoices[i].voiceID != 0 {
@@ -684,8 +965,8 @@ final class FreeAudioMixerState: @unchecked Sendable {
         let env = command.envelope
         let timbre = command.timbre
         let angle = (command.pan + 1.0) * (Float.pi * 0.25)
-        let gainL = cos(angle) * command.volume
-        let gainR = sin(angle) * command.volume
+        let panCos = cos(angle)
+        let panSin = sin(angle)
 
         let attackStep = 1.0 / max(1.0, env.attack * sr)
         // Reach ~95% of decay in `env.decay` seconds; reach -40 dB in `env.release` seconds.
@@ -705,10 +986,28 @@ final class FreeAudioMixerState: @unchecked Sendable {
         voice.targetFrequency = command.frequency
         voice.glideCoeff = 1.0
         voice.volume = command.volume
-        voice.gainL = gainL
-        voice.gainR = gainR
-        voice.targetGainL = gainL
-        voice.targetGainR = gainR
+        voice.targetVolume = command.volume
+        voice.volumeGlideCoeff = 1.0
+        voice.panCos = panCos
+        voice.panSin = panSin
+        voice.targetPanCos = panCos
+        voice.targetPanSin = panSin
+        voice.subWeight = timbre.subOctave
+        voice.sawMix = timbre.sawMix
+        voice.brightness = timbre.brightness
+        voice.targetBrightness = timbre.brightness
+        voice.brightnessGlideCoeff = 1.0
+        voice.filterResonance = timbre.filterResonance
+        voice.filterEnvAmount = timbre.filterEnvAmount
+        voice.filterEnv = 1.0
+        voice.filterEnvDecayMul = exp(-1.0 / (max(timbre.filterEnvDecay, 0.02) * sr))
+        voice.vibratoRate = timbre.vibratoRate
+        voice.vibratoDepth = timbre.vibratoDepth
+        voice.vibratoRamp = 0
+        voice.vibratoRampStep = 1.0 / max(1.0, 0.32 * sr)
+        voice.breathNoise = timbre.breathNoise
+        voice.formantMix = timbre.formantMix
+        voice.noiseState = 0x9E37_79B9_7F4A_7C15 ^ (command.voiceID &* 0xBF58_476D_1CE4_E5B9)
         voice.h2Weight = timbre.harmonic2
         voice.h3Weight = timbre.harmonic3
         voice.h4Weight = timbre.harmonic4
@@ -783,5 +1082,278 @@ final class FreeAudioMixerState: @unchecked Sendable {
             gainR: command.gainR,
             age: voiceAgeCounter
         )
+    }
+
+    // MARK: - Warm stereo cross-delay ambience
+
+    private func clearDelayBus() {
+        for i in delayBufferL.indices {
+            delayBufferL[i] = 0
+            delayBufferR[i] = 0
+        }
+        delayWriteIndex = 0
+        delayHpStateL = 0
+        delayHpStateR = 0
+        delayLpStateL = 0
+        delayLpStateR = 0
+        delayActiveFrames = 0
+    }
+
+    private func applyStereoAmbience(
+        frameCount: Int,
+        leftPtr: UnsafeMutablePointer<Float>,
+        rightPtr: UnsafeMutablePointer<Float>,
+        dryActive: Bool
+    ) -> Bool {
+        let bufLen = delayBufferL.count
+        guard bufLen > 0 else { return false }
+
+        let level = ambienceLevel
+        let wetGain = level * 0.36
+        let feedback = 0.24 + level * 0.28
+        let hpAlpha = delayHpAlpha
+        let lpAlpha = delayLpAlpha
+
+        if dryActive && level > 0.001 {
+            // Keep ambience awake long enough for the tail to ring down naturally.
+            delayActiveFrames = max(delayActiveFrames, Int(sampleRate * 2.5))
+        }
+
+        var writeIdx = delayWriteIndex
+        var hpL = delayHpStateL
+        var hpR = delayHpStateR
+        var lpL = delayLpStateL
+        var lpR = delayLpStateR
+        var producedWet = false
+
+        for i in 0..<frameCount {
+            var readL = writeIdx - delayTapL
+            if readL < 0 { readL += bufLen }
+            var readR = writeIdx - delayTapR
+            if readR < 0 { readR += bufLen }
+
+            var earlyLIdx = writeIdx - delayEarlyL
+            if earlyLIdx < 0 { earlyLIdx += bufLen }
+            var earlyRIdx = writeIdx - delayEarlyR
+            if earlyRIdx < 0 { earlyRIdx += bufLen }
+
+            let delayedL = delayBufferL[readL]
+            let delayedR = delayBufferR[readR]
+            let earlyL = delayBufferL[earlyLIdx]
+            let earlyR = delayBufferR[earlyRIdx]
+
+            let inL = leftPtr[i]
+            let inR = rightPtr[i]
+
+            // High-pass the send above ~190 Hz so kicks and sub-bass remain tight and focused.
+            hpL += (inL - hpL) * hpAlpha
+            hpR += (inR - hpR) * hpAlpha
+            let sendL = (inL - hpL) * (level > 0.001 ? 1.0 : 0.0)
+            let sendR = (inR - hpR) * (level > 0.001 ? 1.0 : 0.0)
+
+            // Warm low-passed cross-feedback with subtle early-reflection diffusion & saturation guard.
+            var fbL = sendL + delayedR * feedback + earlyR * 0.14
+            var fbR = sendR + delayedL * feedback + earlyL * 0.14
+            if abs(fbL) > 1.2 { fbL = tanh(fbL) }
+            if abs(fbR) > 1.2 { fbR = tanh(fbR) }
+            lpL += (fbL - lpL) * lpAlpha
+            lpR += (fbR - lpR) * lpAlpha
+            if !lpL.isFinite { lpL = 0 }
+            if !lpR.isFinite { lpR = 0 }
+
+            delayBufferL[writeIdx] = lpL
+            delayBufferR[writeIdx] = lpR
+
+            let wetL = delayedL * 0.78 + earlyR * 0.32
+            let wetR = delayedR * 0.78 + earlyL * 0.32
+
+            if abs(wetL) > 1e-6 || abs(wetR) > 1e-6 {
+                leftPtr[i] = inL + wetL * wetGain
+                rightPtr[i] = inR + wetR * wetGain
+                producedWet = true
+            }
+
+            writeIdx += 1
+            if writeIdx >= bufLen { writeIdx = 0 }
+        }
+
+        delayWriteIndex = writeIdx
+        delayHpStateL = hpL
+        delayHpStateR = hpR
+        delayLpStateL = lpL
+        delayLpStateR = lpR
+
+        if !dryActive {
+            delayActiveFrames = max(0, delayActiveFrames - frameCount)
+        }
+        return producedWet
+    }
+
+    // MARK: - Karplus–Strong physical plucked string synthesis
+
+    private func activateStringVoice(_ command: FreeAudioSynthCommand) {
+        voiceAgeCounter &+= 1
+
+        var target = -1
+        var oldestIndex = 0
+        var oldestAge = UInt64.max
+        for i in 0..<Self.maxStringVoices {
+            if !stringVoices[i].active {
+                target = i
+                break
+            }
+            if stringVoices[i].age < oldestAge {
+                oldestAge = stringVoices[i].age
+                oldestIndex = i
+            }
+        }
+        if target < 0 { target = oldestIndex }
+
+        let sr = sampleRate
+        let brightness = min(max(command.timbre.brightness, 0.08), 1.0)
+        // Warm acoustic nylon/wood loop damping: higher damping keeps upper harshness mellow.
+        let damping = Float(0.50 - 0.24 * brightness)
+        let rawPeriod = sr / max(command.frequency, 48.0)
+        // Compensate for the ~`damping`-sample phase delay of the 1-pole loop filter for exact tuning.
+        let delayLength = min(max(rawPeriod - Double(damping), 8.0), Double(Self.stringBufferSize - 4))
+
+        let sustainSeconds = min(max(command.envelope.release + 0.7, 1.0), 4.2)
+        let cyclesToDecay = max(12.0, (sustainSeconds * sr) / delayLength)
+        let feedbackGain = Float(min(max(pow(0.002, 1.0 / cyclesToDecay), 0.968), 0.9978))
+
+        let angle = (command.pan + 1.0) * (Float.pi * 0.25)
+        let gainL = cos(angle) * command.volume * 0.92
+        let gainR = sin(angle) * command.volume * 0.92
+
+        let offset = target * Self.stringBufferSize
+        let mask = Self.stringBufferSize - 1
+        let fillCount = min(Self.stringBufferSize, Int(ceil(delayLength)) + 3)
+
+        for i in 0..<Self.stringBufferSize {
+            stringBuffers[offset + i] = 0
+        }
+
+        // Three-stage warm low-pass noise excitation eliminates harsh metallic pick scratch
+        // and models a soft thumb/finger pluck across mellow nylon strings.
+        let lpAlpha = Float(0.09 + 0.28 * brightness)
+        var lp1: Float = 0
+        var lp2: Float = 0
+        var lp3: Float = 0
+        var sum: Float = 0
+        for i in 0..<fillCount {
+            stringRngState = stringRngState &* 6364136223846793005 &+ 1
+            let white = Float(Int64(bitPattern: stringRngState) >> 33) / Float(Int32.max)
+            lp1 += (white - lp1) * lpAlpha
+            lp2 += (lp1 - lp2) * lpAlpha
+            lp3 += (lp2 - lp3) * lpAlpha
+            // Soft attack taper across the first quarter of the period avoids click transients.
+            let p = Float(i) / Float(max(fillCount - 1, 1))
+            let win: Float = p < 0.25 ? (0.5 - 0.5 * cos(p * 4.0 * .pi)) : 1.0
+            let sample = lp3 * win
+            stringBuffers[offset + i] = sample
+            sum += sample
+        }
+
+        // Remove DC bias, apply a warm 22% pluck-position comb notch, and normalize peak gently.
+        let mean = sum / Float(max(fillCount, 1))
+        let pickDelay = max(2, Int((delayLength * 0.22).rounded()))
+        var peak: Float = 0.0001
+        for i in stride(from: fillCount - 1, through: 0, by: -1) {
+            let centered = stringBuffers[offset + i] - mean
+            let prev = i >= pickDelay ? (stringBuffers[offset + i - pickDelay] - mean) : 0
+            let v = centered - prev * 0.48
+            stringBuffers[offset + i] = v
+            peak = max(peak, abs(v))
+        }
+        let normScale = min(1.8, 0.78 / peak)
+        for i in 0..<fillCount {
+            stringBuffers[offset + i] *= normScale
+        }
+
+        let totalFrames = Int((sustainSeconds + 0.35) * sr)
+        stringVoices[target] = FreeAudioStringVoice(
+            active: true,
+            age: voiceAgeCounter,
+            delayFrames: command.delayFrames,
+            remainingFrames: totalFrames,
+            writeIndex: fillCount & mask,
+            delayLength: delayLength,
+            damping: damping,
+            feedbackGain: feedbackGain,
+            prevSample: stringBuffers[offset + ((fillCount - 1) & mask)],
+            bodyLp: 0,
+            gainL: gainL,
+            gainR: gainR
+        )
+    }
+
+    private func renderStringVoices(
+        frameCount: Int,
+        leftPtr: UnsafeMutablePointer<Float>,
+        rightPtr: UnsafeMutablePointer<Float>
+    ) -> Bool {
+        var anyActive = false
+        let mask = Self.stringBufferSize - 1
+
+        for v in 0..<Self.maxStringVoices {
+            guard stringVoices[v].active else { continue }
+
+            var outStart = 0
+            if stringVoices[v].delayFrames > 0 {
+                if stringVoices[v].delayFrames >= frameCount {
+                    stringVoices[v].delayFrames -= frameCount
+                    continue
+                }
+                outStart = stringVoices[v].delayFrames
+                stringVoices[v].delayFrames = 0
+            }
+
+            anyActive = true
+            var voice = stringVoices[v]
+            let offset = v * Self.stringBufferSize
+            let delayInt = Int(voice.delayLength)
+            let delayFrac = Float(voice.delayLength - Double(delayInt))
+            let damp = voice.damping
+            let oneMinusDamp: Float = 1.0 - damp
+            let fb = voice.feedbackGain
+            let gainL = voice.gainL
+            let gainR = voice.gainR
+
+            var i = outStart
+            while i < frameCount {
+                if voice.remainingFrames <= 0 {
+                    voice.active = false
+                    break
+                }
+
+                let readA = (voice.writeIndex - delayInt) & mask
+                let readB = (readA - 1) & mask
+                let sA = stringBuffers[offset + readA]
+                let sB = stringBuffers[offset + readB]
+                let sample = sA + (sB - sA) * delayFrac
+
+                // 1-pole loop damping filter + decay feedback.
+                let filtered = (sample * oneMinusDamp + voice.prevSample * damp) * fb
+                voice.prevSample = sample
+                stringBuffers[offset + voice.writeIndex] = filtered.isFinite ? filtered : 0
+                voice.writeIndex = (voice.writeIndex + 1) & mask
+
+                // Warm ribbon-mic acoustic body smoothing (rolls off brittle upper transients).
+                voice.bodyLp += (sample - voice.bodyLp) * 0.24
+                var out = voice.bodyLp * 0.82 + sample * 0.22
+                if voice.remainingFrames < 400 {
+                    out *= Float(voice.remainingFrames) / 400.0
+                }
+                voice.remainingFrames -= 1
+
+                leftPtr[i] += out * gainL
+                rightPtr[i] += out * gainR
+                i += 1
+            }
+
+            stringVoices[v] = voice
+        }
+
+        return anyActive
     }
 }

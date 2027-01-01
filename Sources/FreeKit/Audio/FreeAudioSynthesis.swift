@@ -631,4 +631,268 @@ enum FreeAudioSynthesis {
         }
         return FreeAudioClipBuffer(mono: samples)
     }
+
+    // MARK: - Procedural drum kit
+
+    /// Punchy 808/acoustic hybrid kick drum with fast pitch sweep, warm sub tail, and subtle beater click.
+    static func makeDrumKick(sampleRate: Double, sharpness: Double) -> FreeAudioClipBuffer {
+        let duration = 0.28
+        let frameCount = Int(sampleRate * duration)
+        var samples = [Float](repeating: 0, count: frameCount)
+        let twoPiOverSR = 2.0 * .pi / sampleRate
+
+        let startFreq = 148.0 + 48.0 * sharpness
+        let bodyFreq = 50.0 + 6.0 * sharpness
+        let pitchTau = 0.024 - 0.006 * sharpness
+        let bodyTau = 0.095 + 0.025 * (1.0 - sharpness)
+
+        var phase = 0.0
+        var phaseHarm = 0.0
+        var noiseState: UInt64 = 0x8A5C_D789_635D_2DFF ^ UInt64(sharpness * 991)
+        var lp = 0.0
+
+        for i in 0..<frameCount {
+            let t = Double(i) / sampleRate
+            let freq = bodyFreq + (startFreq - bodyFreq) * exp(-t / pitchTau)
+            phase += freq * twoPiOverSR
+            phaseHarm += (freq * 2.0) * twoPiOverSR
+
+            noiseState = noiseState &* 6364136223846793005 &+ 1
+            let white = Double(Int64(bitPattern: noiseState) >> 33) / Double(Int32.max)
+            lp += (white - lp) * (0.18 + 0.24 * sharpness)
+
+            let attack = min(1.0, t / (0.0016 - 0.0008 * sharpness))
+            let tail = min(1.0, max(0.0, (duration - t) / 0.022))
+
+            let body = sin(phase) * exp(-t / bodyTau) * 0.92
+            let punch = sin(phaseHarm) * exp(-t / 0.018) * (0.16 + 0.18 * sharpness)
+            let click = lp * exp(-t / 0.0032) * (0.12 + 0.30 * sharpness)
+
+            let drive = 1.18 + 0.32 * sharpness
+            samples[i] = Float(tanh((body + punch + click) * attack * tail * drive) * 0.95)
+        }
+        return FreeAudioClipBuffer(mono: samples)
+    }
+
+    /// Crisp snare drum blending dual tuned shell resonances with a high-passed wire burst.
+    static func makeDrumSnare(sampleRate: Double, sharpness: Double) -> FreeAudioClipBuffer {
+        let duration = 0.19
+        let frameCount = Int(sampleRate * duration)
+        var samples = [Float](repeating: 0, count: frameCount)
+        let twoPiOverSR = 2.0 * .pi / sampleRate
+
+        var phaseA = 0.0
+        var phaseB = 0.0
+        var noiseState: UInt64 = 0x2545_F491_4F6C_DD1D ^ UInt64(sharpness * 1009)
+        var hpLow = 0.0
+        var lpTop = 0.0
+        let hpAlpha = 0.18 + 0.08 * sharpness
+        let lpAlpha = 0.42 + 0.44 * sharpness
+
+        for i in 0..<frameCount {
+            let t = Double(i) / sampleRate
+            let fA = 182.0 + 95.0 * exp(-t / 0.011)
+            let fB = 336.0 + 60.0 * exp(-t / 0.009)
+            phaseA += fA * twoPiOverSR
+            phaseB += fB * twoPiOverSR
+
+            noiseState = noiseState &* 6364136223846793005 &+ 1
+            let white = Double(Int64(bitPattern: noiseState) >> 33) / Double(Int32.max)
+            hpLow += (white - hpLow) * hpAlpha
+            let hp = white - hpLow
+            lpTop += (hp - lpTop) * lpAlpha
+
+            let attack = min(1.0, t / 0.0009)
+            let tail = min(1.0, max(0.0, (duration - t) / 0.018))
+
+            let shell = sin(phaseA) * exp(-t / 0.036) * (0.58 - 0.10 * sharpness)
+                + sin(phaseB) * exp(-t / 0.024) * 0.24
+            let wires = lpTop * exp(-t / (0.048 + 0.024 * sharpness)) * (0.48 + 0.42 * sharpness)
+            let crack = hp * exp(-t / 0.0045) * (0.14 + 0.28 * sharpness)
+
+            samples[i] = Float(tanh((shell + wires + crack) * attack * tail * 1.18) * 0.92)
+        }
+        return FreeAudioClipBuffer(mono: samples)
+    }
+
+    /// Metallic 808-inspired hi-hat built from six inharmonic partials plus high-passed sizzle.
+    static func makeDrumHiHat(sampleRate: Double, sharpness: Double, open: Bool) -> FreeAudioClipBuffer {
+        let duration = open ? (0.28 + 0.08 * sharpness) : (0.046 + 0.018 * sharpness)
+        let frameCount = Int(sampleRate * duration)
+        var samples = [Float](repeating: 0, count: frameCount)
+        let twoPiOverSR = 2.0 * .pi / sampleRate
+
+        let partials: [Double] = [311.0, 417.0, 543.0, 681.0, 863.0, 1107.0]
+        var phases = [Double](repeating: 0, count: partials.count)
+        var noiseState: UInt64 = (open ? 0x94D0_49BB_1331_11EB : 0xBF58_476D_1CE4_E5B9) ^ UInt64(sharpness * 733)
+        var hp1 = 0.0
+        var hp2 = 0.0
+
+        let metalDecay = open ? (0.095 + 0.035 * sharpness) : (0.013 + 0.006 * sharpness)
+        let airDecay = open ? (0.085 + 0.030 * sharpness) : (0.011 + 0.005 * sharpness)
+
+        for i in 0..<frameCount {
+            let t = Double(i) / sampleRate
+            var metallic = 0.0
+            for k in partials.indices {
+                phases[k] += partials[k] * (5.2 + 0.5 * sharpness) * twoPiOverSR
+                let s = sin(phases[k])
+                metallic += (s >= 0 ? 1.0 : -1.0) * 0.14 + s * 0.10
+            }
+
+            noiseState = noiseState &* 6364136223846793005 &+ 1
+            let white = Double(Int64(bitPattern: noiseState) >> 33) / Double(Int32.max)
+            let raw = metallic * 0.55 + white * 0.65
+
+            // Two-stage high-pass to keep the hat crisp and airy without low-mid mud.
+            hp1 += (raw - hp1) * 0.42
+            let stage1 = raw - hp1
+            hp2 += (stage1 - hp2) * 0.34
+            let filtered = stage1 - hp2
+
+            let attack = min(1.0, t / 0.0007)
+            let tail = min(1.0, max(0.0, (duration - t) / (open ? 0.030 : 0.006)))
+            let env = exp(-t / metalDecay) * 0.65 + exp(-t / airDecay) * 0.35
+
+            samples[i] = Float(tanh(filtered * env * attack * tail * (1.25 + 0.35 * sharpness)) * 0.86)
+        }
+        return FreeAudioClipBuffer(mono: samples)
+    }
+
+    /// Organic layered handclap with four staggered micro-slaps and a warm room tail.
+    static func makeDrumClap(sampleRate: Double, sharpness: Double) -> FreeAudioClipBuffer {
+        let duration = 0.175
+        let frameCount = Int(sampleRate * duration)
+        var samples = [Float](repeating: 0, count: frameCount)
+        var noiseState: UInt64 = 0xD6E8_FEB8_6659_FD93 ^ UInt64(sharpness * 521)
+
+        var hp = 0.0
+        var lp = 0.0
+        let tapTimes: [Double] = [0.0, 0.0095, 0.0195, 0.029]
+
+        for i in 0..<frameCount {
+            let t = Double(i) / sampleRate
+            noiseState = noiseState &* 6364136223846793005 &+ 1
+            let white = Double(Int64(bitPattern: noiseState) >> 33) / Double(Int32.max)
+
+            // Band-pass around ~1.2–2.6 kHz for warm organic clap texture.
+            hp += (white - hp) * 0.16
+            let highPassed = white - hp
+            lp += (highPassed - lp) * (0.36 + 0.24 * sharpness)
+
+            var burstEnv = 0.0
+            for tap in tapTimes where t >= tap {
+                let dt = t - tap
+                burstEnv += exp(-dt / 0.0055) * 0.55
+            }
+            let tailEnv = t >= 0.024 ? exp(-(t - 0.024) / (0.044 + 0.014 * sharpness)) * 0.52 : 0.0
+            let tailFade = min(1.0, max(0.0, (duration - t) / 0.016))
+
+            samples[i] = Float(tanh(lp * (burstEnv + tailEnv) * tailFade * 1.35) * 0.90)
+        }
+        return FreeAudioClipBuffer(mono: samples)
+    }
+
+    /// Resonant pitched tom anchored at mid-low pitch; resample via `pitch` for high/low toms.
+    static func makeDrumTom(sampleRate: Double, sharpness: Double) -> FreeAudioClipBuffer {
+        let duration = 0.26
+        let frameCount = Int(sampleRate * duration)
+        var samples = [Float](repeating: 0, count: frameCount)
+        let twoPiOverSR = 2.0 * .pi / sampleRate
+
+        let startFreq = 198.0 + 36.0 * sharpness
+        let endFreq = 104.0 + 8.0 * sharpness
+        var phase = 0.0
+        var phase2 = 0.0
+        var noiseState: UInt64 = 0x369D_EA0F_31A5_3F85 ^ UInt64(sharpness * 389)
+        var lp = 0.0
+
+        for i in 0..<frameCount {
+            let t = Double(i) / sampleRate
+            let freq = endFreq + (startFreq - endFreq) * exp(-t / 0.026)
+            phase += freq * twoPiOverSR
+            phase2 += (freq * 1.58) * twoPiOverSR
+
+            noiseState = noiseState &* 6364136223846793005 &+ 1
+            let white = Double(Int64(bitPattern: noiseState) >> 33) / Double(Int32.max)
+            lp += (white - lp) * 0.22
+
+            let attack = min(1.0, t / 0.0018)
+            let tail = min(1.0, max(0.0, (duration - t) / 0.022))
+
+            let head = sin(phase) * exp(-t / 0.095) * 0.84
+            let rimMode = sin(phase2) * exp(-t / 0.032) * (0.14 + 0.16 * sharpness)
+            let stick = lp * exp(-t / 0.004) * (0.10 + 0.22 * sharpness)
+
+            samples[i] = Float(tanh((head + rimMode + stick) * attack * tail * 1.15) * 0.92)
+        }
+        return FreeAudioClipBuffer(mono: samples)
+    }
+
+    /// Crisp woody/metallic rimshot & clave accent.
+    static func makeDrumRim(sampleRate: Double, sharpness: Double) -> FreeAudioClipBuffer {
+        let duration = 0.065
+        let frameCount = Int(sampleRate * duration)
+        var samples = [Float](repeating: 0, count: frameCount)
+        let twoPiOverSR = 2.0 * .pi / sampleRate
+
+        var p1 = 0.0
+        var p2 = 0.0
+        var p3 = 0.0
+        var noiseState: UInt64 = 0xA0B1_C2D3_E4F5_6789 ^ UInt64(sharpness * 271)
+
+        for i in 0..<frameCount {
+            let t = Double(i) / sampleRate
+            p1 += (465.0 + 35.0 * sharpness) * twoPiOverSR
+            p2 += (1660.0 + 180.0 * sharpness) * twoPiOverSR
+            p3 += 2840.0 * twoPiOverSR
+
+            noiseState = noiseState &* 6364136223846793005 &+ 1
+            let white = Double(Int64(bitPattern: noiseState) >> 33) / Double(Int32.max)
+
+            let attack = min(1.0, t / 0.0006)
+            let tail = min(1.0, max(0.0, (duration - t) / 0.008))
+
+            let wood = sin(p1) * exp(-t / 0.014) * 0.56
+            let ping = sin(p2) * exp(-t / 0.0085) * (0.34 + 0.22 * sharpness)
+            let click = (sin(p3) * 0.18 + white * 0.26) * exp(-t / 0.0024)
+
+            samples[i] = Float(tanh((wood + ping + click) * attack * tail * 1.18) * 0.90)
+        }
+        return FreeAudioClipBuffer(mono: samples)
+    }
+
+    /// Soft rhythmic shaker grain pulse with a gentle swell-and-fade envelope.
+    static func makeDrumShaker(sampleRate: Double, sharpness: Double) -> FreeAudioClipBuffer {
+        let duration = 0.075
+        let frameCount = Int(sampleRate * duration)
+        var samples = [Float](repeating: 0, count: frameCount)
+        var noiseState: UInt64 = 0x6C62_272E_07BB_0142 ^ UInt64(sharpness * 613)
+
+        var hp1 = 0.0
+        var hp2 = 0.0
+        let peakTime = 0.018 - 0.006 * sharpness
+
+        for i in 0..<frameCount {
+            let t = Double(i) / sampleRate
+            noiseState = noiseState &* 6364136223846793005 &+ 1
+            let white = Double(Int64(bitPattern: noiseState) >> 33) / Double(Int32.max)
+
+            hp1 += (white - hp1) * 0.45
+            let s1 = white - hp1
+            hp2 += (s1 - hp2) * 0.35
+            let grain = s1 - hp2
+
+            let env: Double
+            if t < peakTime {
+                let p = t / max(peakTime, 0.002)
+                env = p * p
+            } else {
+                env = exp(-(t - peakTime) / (0.018 + 0.006 * (1.0 - sharpness)))
+            }
+            let tail = min(1.0, max(0.0, (duration - t) / 0.008))
+            samples[i] = Float(tanh(grain * env * tail * 1.65) * 0.80)
+        }
+        return FreeAudioClipBuffer(mono: samples)
+    }
 }

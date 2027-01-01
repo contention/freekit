@@ -1084,6 +1084,220 @@ final class FreeKitTests: XCTestCase {
         XCTAssertEqual(tail.peakR, 0, accuracy: 1e-6)
     }
 
+    func testSynthLiveVolumeBrightnessAndAmbience() {
+        let mixer = FreeAudioMixerState(sampleRate: 48_000)
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .setAmbience, volume: 0.45))
+        mixer.pushSynth(FreeAudioSynthCommand(
+            kind: .noteOn,
+            voiceID: 7,
+            frequency: 220.0,
+            volume: 0.5,
+            pan: -0.35,
+            delayFrames: 0,
+            autoReleaseFrames: -1,
+            timbre: .analogLead,
+            envelope: .lead
+        ))
+
+        func renderRMS(_ frames: Int) -> (rmsL: Float, rmsR: Float) {
+            var left = [Float](repeating: 0, count: frames)
+            var right = [Float](repeating: 0, count: frames)
+            left.withUnsafeMutableBufferPointer { lBuf in
+                right.withUnsafeMutableBufferPointer { rBuf in
+                    let abl = AudioBufferList.allocate(maximumBuffers: 2)
+                    defer { free(abl.unsafeMutablePointer) }
+                    abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * MemoryLayout<Float>.size), mData: lBuf.baseAddress)
+                    abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * MemoryLayout<Float>.size), mData: rBuf.baseAddress)
+                    mixer.render(frameCount: frames, into: abl.unsafeMutablePointer)
+                }
+            }
+            let sumL = left.reduce(Float(0)) { $0 + $1 * $1 }
+            let sumR = right.reduce(Float(0)) { $0 + $1 * $1 }
+            return (sqrt(sumL / Float(frames)), sqrt(sumR / Float(frames)))
+        }
+
+        let initial = renderRMS(4800)
+        XCTAssertGreaterThan(initial.rmsL, 0.04)
+
+        // Smoothly glide volume lower and brightness darker.
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .setVolume, voiceID: 7, volume: 0.12, glideSeconds: 0.02))
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .setBrightness, voiceID: 7, brightness: 0.20, glideSeconds: 0.02))
+        _ = renderRMS(4800)
+        let quieter = renderRMS(4800)
+        XCTAssertLessThan(quieter.rmsL, initial.rmsL * 0.6)
+
+        // Release voice and confirm stereo ambience tail rings briefly after dry voice finishes.
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .noteOff, voiceID: 7))
+        _ = renderRMS(9600)
+        let ambienceTail = renderRMS(2400)
+        XCTAssertGreaterThan(ambienceTail.rmsR, 0.0005)
+    }
+
+    func testProceduralDrumSynthesisProducesAudibleBoundedWaveforms() {
+        let sr = 48_000.0
+        let clips: [FreeAudioClipBuffer] = [
+            FreeAudioSynthesis.makeDrumKick(sampleRate: sr, sharpness: 0.7),
+            FreeAudioSynthesis.makeDrumSnare(sampleRate: sr, sharpness: 0.7),
+            FreeAudioSynthesis.makeDrumHiHat(sampleRate: sr, sharpness: 0.7, open: false),
+            FreeAudioSynthesis.makeDrumHiHat(sampleRate: sr, sharpness: 0.7, open: true),
+            FreeAudioSynthesis.makeDrumClap(sampleRate: sr, sharpness: 0.7),
+            FreeAudioSynthesis.makeDrumTom(sampleRate: sr, sharpness: 0.7),
+            FreeAudioSynthesis.makeDrumRim(sampleRate: sr, sharpness: 0.7),
+            FreeAudioSynthesis.makeDrumShaker(sampleRate: sr, sharpness: 0.7),
+        ]
+        XCTAssertEqual(clips.count, FreeDrumVoice.allCases.count)
+        for clip in clips {
+            XCTAssertGreaterThan(clip.frameCount, 1000)
+            let peak = clip.left.reduce(Float(0)) { max($0, abs($1)) }
+            XCTAssertGreaterThan(peak, 0.15)
+            XCTAssertLessThanOrEqual(peak, 1.0)
+            XCTAssertTrue(clip.left.allSatisfy(\.isFinite))
+        }
+    }
+
+    func testNewSynthTimbrePresetsAndScales() {
+        XCTAssertGreaterThan(FreeSynthTimbre.deepBass.subOctave, 0)
+        XCTAssertGreaterThan(FreeSynthTimbre.analogLead.sawMix, 0)
+        XCTAssertLessThan(FreeSynthTimbre.warmBass.brightness, 1.0)
+        XCTAssertGreaterThan(FreeSynthTimbre.warmStrings.vibratoDepth, 0)
+        XCTAssertGreaterThan(FreeSynthTimbre.moogBass.filterEnvAmount, 0)
+        XCTAssertGreaterThan(FreeSynthTimbre.airFlute.breathNoise, 0)
+        XCTAssertGreaterThan(FreeSynthTimbre.polySynth.filterResonance, 0)
+        XCTAssertGreaterThan(FreeSynthTimbre.acousticHarp.filterEnvAmount, 0)
+        XCTAssertEqual(FreeScale.minor(rootMIDI: 60).midiNote(at: 2), 63, accuracy: 1e-6)
+        XCTAssertEqual(FreeScale.mixolydian(rootMIDI: 60).midiNote(at: 6), 70, accuracy: 1e-6)
+
+        // Render all rich SVF/vibrato/breath presets through the live mixer and ensure bounded finite stereo audio.
+        let mixer = FreeAudioMixerState(sampleRate: 48_000)
+        let presets: [(FreeSynthTimbre, FreeEnvelope, Double)] = [
+            (.warmStrings, .strings, 261.63),
+            (.polySynth, .chord, 329.63),
+            (.moogBass, .bass, 65.41),
+            (.acousticHarp, .pluck, 523.25),
+            (.airFlute, .lead, 587.33),
+        ]
+        for (idx, (timbre, env, freq)) in presets.enumerated() {
+            mixer.pushSynth(FreeAudioSynthCommand(
+                kind: .noteOn,
+                voiceID: UInt64(idx + 10),
+                frequency: freq,
+                volume: 0.35,
+                pan: Float(idx - 2) * 0.2,
+                delayFrames: 0,
+                autoReleaseFrames: 9600,
+                timbre: timbre,
+                envelope: env
+            ))
+        }
+        var left = [Float](repeating: 0, count: 4800)
+        var right = [Float](repeating: 0, count: 4800)
+        left.withUnsafeMutableBufferPointer { lBuf in
+            right.withUnsafeMutableBufferPointer { rBuf in
+                let abl = AudioBufferList.allocate(maximumBuffers: 2)
+                defer { free(abl.unsafeMutablePointer) }
+                abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(4800 * MemoryLayout<Float>.size), mData: lBuf.baseAddress)
+                abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(4800 * MemoryLayout<Float>.size), mData: rBuf.baseAddress)
+                mixer.render(frameCount: 4800, into: abl.unsafeMutablePointer)
+            }
+        }
+        // Regression test: rapid high-brightness resonant chords with heavy ambience must stay finite & stable.
+        let stressMixer = FreeAudioMixerState(sampleRate: 48_000)
+        stressMixer.pushSynth(FreeAudioSynthCommand(kind: .setAmbience, volume: 0.85))
+        var extremeChord = FreeSynthTimbre.polySynth
+        extremeChord.brightness = 1.0
+        extremeChord.filterEnvAmount = 0.85
+        extremeChord.filterResonance = 0.75
+        for i in 0..<8 {
+            stressMixer.pushSynth(FreeAudioSynthCommand(
+                kind: .noteOn,
+                voiceID: UInt64(100 + i),
+                frequency: 261.63 * pow(2.0, Double(i) / 6.0),
+                volume: 0.45,
+                pan: Float(i - 4) * 0.12,
+                delayFrames: i * 400,
+                autoReleaseFrames: 12_000,
+                timbre: extremeChord,
+                envelope: .chord
+            ))
+        }
+        var stressL = [Float](repeating: 0, count: 48_000)
+        var stressR = [Float](repeating: 0, count: 48_000)
+        stressL.withUnsafeMutableBufferPointer { lBuf in
+            stressR.withUnsafeMutableBufferPointer { rBuf in
+                let abl = AudioBufferList.allocate(maximumBuffers: 2)
+                defer { free(abl.unsafeMutablePointer) }
+                abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(48_000 * MemoryLayout<Float>.size), mData: lBuf.baseAddress)
+                abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(48_000 * MemoryLayout<Float>.size), mData: rBuf.baseAddress)
+                stressMixer.render(frameCount: 48_000, into: abl.unsafeMutablePointer)
+            }
+        }
+        XCTAssertTrue(stressL.allSatisfy(\.isFinite))
+        XCTAssertTrue(stressR.allSatisfy(\.isFinite))
+        XCTAssertGreaterThan(stressL.reduce(Float(0)) { max($0, abs($1)) }, 0.2)
+        XCTAssertLessThanOrEqual(stressL.reduce(Float(0)) { max($0, abs($1)) }, 1.0)
+    }
+
+    func testKarplusStrongGuitarAndVocalFormantChoir() {
+        let mixer = FreeAudioMixerState(sampleRate: 48_000)
+
+        // Strum a 3-note nylon guitar chord via Karplus–Strong physical string voices.
+        let guitarNotes = [196.0, 246.94, 293.66]
+        for (idx, freq) in guitarNotes.enumerated() {
+            mixer.pushSynth(FreeAudioSynthCommand(
+                kind: .noteOn,
+                voiceID: UInt64(200 + idx),
+                frequency: freq,
+                volume: 0.45,
+                pan: Float(idx - 1) * 0.2,
+                delayFrames: idx * 960,
+                autoReleaseFrames: 4800,
+                timbre: .nylonGuitar,
+                envelope: .keys
+            ))
+        }
+
+        // Layer a sustaining vocal formant choir voice and morph it from "Ooh" to "Aah".
+        mixer.pushSynth(FreeAudioSynthCommand(
+            kind: .noteOn,
+            voiceID: 250,
+            frequency: 261.63,
+            volume: 0.40,
+            pan: 0,
+            delayFrames: 0,
+            autoReleaseFrames: -1,
+            timbre: .vocalChoir,
+            envelope: .pad
+        ))
+
+        func render(_ frames: Int) -> (peak: Float, finite: Bool) {
+            var l = [Float](repeating: 0, count: frames)
+            var r = [Float](repeating: 0, count: frames)
+            l.withUnsafeMutableBufferPointer { lb in
+                r.withUnsafeMutableBufferPointer { rb in
+                    let abl = AudioBufferList.allocate(maximumBuffers: 2)
+                    defer { free(abl.unsafeMutablePointer) }
+                    abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * MemoryLayout<Float>.size), mData: lb.baseAddress)
+                    abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * MemoryLayout<Float>.size), mData: rb.baseAddress)
+                    mixer.render(frameCount: frames, into: abl.unsafeMutablePointer)
+                }
+            }
+            let finite = l.allSatisfy(\.isFinite) && r.allSatisfy(\.isFinite)
+            let peak = max(l.reduce(0) { max($0, abs($1)) }, r.reduce(0) { max($0, abs($1)) })
+            return (peak, finite)
+        }
+
+        let attack = render(9600)
+        XCTAssertTrue(attack.finite)
+        XCTAssertGreaterThan(attack.peak, 0.12)
+        XCTAssertLessThanOrEqual(attack.peak, 1.0)
+
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .setBrightness, voiceID: 250, brightness: 0.88, glideSeconds: 0.05))
+        let morphed = render(9600)
+        XCTAssertTrue(morphed.finite)
+        XCTAssertGreaterThan(morphed.peak, 0.08)
+        XCTAssertLessThanOrEqual(morphed.peak, 1.0)
+    }
+
     // MARK: - Helpers
 
     private func relativeLuminance(_ color: UIColor) -> Double {

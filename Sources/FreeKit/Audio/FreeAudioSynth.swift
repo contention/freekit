@@ -9,9 +9,33 @@ import Foundation
 /// `FreeAudio.shared.noteOn(...)`.
 ///
 /// Pass back to `FreeAudio.shared.noteOff(_:)`, `setVoicePitch(_:midi:glideSeconds:)`,
+/// `setVoiceVolume(_:volume:glideSeconds:)`, `setVoiceBrightness(_:brightness:glideSeconds:)`,
 /// or `setVoicePan(_:pan:)` to shape the note interactively while it plays.
 public struct FreeAudioVoice: Hashable, Sendable {
     let id: UInt64
+}
+
+/// Procedural drum & percussion voices synthesized lazily by `FreeAudio.shared.playDrum(...)`.
+///
+/// Zero bundled audio files: every drum voice is generated procedurally at the active hardware
+/// sample rate with velocity-responsive timbre tiers.
+public enum FreeDrumVoice: String, CaseIterable, Sendable {
+    /// Punchy warm bass drum (808/acoustic hybrid).
+    case kick
+    /// Crisp snare body with snappy high-passed wire burst.
+    case snare
+    /// Tight metallic closed hi-hat.
+    case closedHat
+    /// Shimmering open hi-hat wash.
+    case openHat
+    /// Layered multi-tap handclap.
+    case clap
+    /// Resonant pitched tom (vary `pitch` in `playDrum` for low/mid/high toms).
+    case tom
+    /// Crisp woody/metallic rimshot / clave.
+    case rim
+    /// Soft rhythmic shaker grain pulse.
+    case shaker
 }
 
 /// Real-time ADSR (Attack, Decay, Sustain, Release) amplitude envelope in seconds.
@@ -52,6 +76,18 @@ public struct FreeEnvelope: Sendable, Equatable {
 
     /// Resonant singing-bowl / chime bell that blooms softly and lingers.
     public static let bell = FreeEnvelope(attack: 0.008, decay: 1.40, sustainLevel: 0.12, release: 3.80)
+
+    /// Punchy, grounded bass envelope that holds weight without muddying successive notes.
+    public static let bass = FreeEnvelope(attack: 0.004, decay: 0.28, sustainLevel: 0.34, release: 0.36)
+
+    /// Expressive sustaining lead envelope for continuous pitch-gliding voices.
+    public static let lead = FreeEnvelope(attack: 0.022, decay: 0.32, sustainLevel: 0.78, release: 0.55)
+
+    /// Lush bowed strings envelope with a silky swell and lingering hall tail.
+    public static let strings = FreeEnvelope(attack: 0.28, decay: 0.60, sustainLevel: 0.80, release: 1.85)
+
+    /// Warm polyphonic chord envelope that blooms immediately and rings smoothly.
+    public static let chord = FreeEnvelope(attack: 0.014, decay: 0.55, sustainLevel: 0.36, release: 1.65)
 }
 
 /// Declarative harmonic timbre for `FreeAudio`'s real-time polyphonic synthesizer.
@@ -79,6 +115,33 @@ public struct FreeSynthTimbre: Sendable, Equatable {
     public var tremoloRate: Double
     /// Tremolo depth (`0...0.45`).
     public var tremoloDepth: Double
+    /// Amplitude of a `0.5×` sub-octave sine layer (`0...0.8`) for deep bass and rich pads.
+    public var subOctave: Double
+    /// Blend (`0...1`) of warm saw-like harmonic richness mixed into the fundamental before
+    /// the per-voice low-pass filter (`brightness`).
+    public var sawMix: Double
+    /// Initial low-pass filter openness (`0.05...1.0`, where `1.0` is wide open).
+    /// Modulate live on sustaining voices via `FreeAudio.shared.setVoiceBrightness(...)`.
+    public var brightness: Double
+    /// Gentle resonant emphasis at the low-pass cutoff (`0...0.75`).
+    public var filterResonance: Double
+    /// Additional temporary filter opening on note attack (`0...0.85`), decaying back toward
+    /// `brightness` over `filterEnvDecay` seconds (classic analog brass, Moog bass, plucked harp).
+    public var filterEnvAmount: Double
+    /// Decay time in seconds for `filterEnvAmount` (`>= 0.02`).
+    public var filterEnvDecay: Double
+    /// Smooth pitch vibrato rate in Hz (`0` disables vibrato).
+    public var vibratoRate: Double
+    /// Pitch vibrato depth as a fraction of frequency (`0...0.02`, e.g. `0.0045` for strings).
+    public var vibratoDepth: Double
+    /// Subtle filtered air / bow-rosin texture mixed into the voice (`0...0.35`).
+    public var breathNoise: Double
+    /// Blend (`0...1`) of a dual-formant vocal tract resonator morphing smoothly from a warm
+    /// "Ooh" (low `brightness`) to an open "Aah" (high `brightness`).
+    public var formantMix: Double
+    /// When `true`, routes one-shot `playNote` / `playChord` calls through FreeKit's real-time
+    /// Karplus–Strong plucked-string physical model (`brightness` shapes pick/wood damping).
+    public var physicalString: Bool
 
     public init(
         harmonic2: Double = 0.28,
@@ -89,7 +152,18 @@ public struct FreeSynthTimbre: Sendable, Equatable {
         detune: Double = 0.0020,
         attackPitchBend: Double = 0.008,
         tremoloRate: Double = 0,
-        tremoloDepth: Double = 0
+        tremoloDepth: Double = 0,
+        subOctave: Double = 0,
+        sawMix: Double = 0,
+        brightness: Double = 1.0,
+        filterResonance: Double = 0,
+        filterEnvAmount: Double = 0,
+        filterEnvDecay: Double = 0.25,
+        vibratoRate: Double = 0,
+        vibratoDepth: Double = 0,
+        breathNoise: Double = 0,
+        formantMix: Double = 0,
+        physicalString: Bool = false
     ) {
         self.harmonic2 = harmonic2
         self.harmonic3 = harmonic3
@@ -100,6 +174,17 @@ public struct FreeSynthTimbre: Sendable, Equatable {
         self.attackPitchBend = max(0, attackPitchBend)
         self.tremoloRate = max(0, tremoloRate)
         self.tremoloDepth = min(max(tremoloDepth, 0), 0.45)
+        self.subOctave = min(max(subOctave, 0), 0.8)
+        self.sawMix = min(max(sawMix, 0), 1.0)
+        self.brightness = min(max(brightness, 0.05), 1.0)
+        self.filterResonance = min(max(filterResonance, 0), 0.75)
+        self.filterEnvAmount = min(max(filterEnvAmount, 0), 0.85)
+        self.filterEnvDecay = max(0.02, filterEnvDecay)
+        self.vibratoRate = max(0, vibratoRate)
+        self.vibratoDepth = min(max(vibratoDepth, 0), 0.02)
+        self.breathNoise = min(max(breathNoise, 0), 0.35)
+        self.formantMix = min(max(formantMix, 0), 1.0)
+        self.physicalString = physicalString
     }
 
     // MARK: - Starter presets
@@ -164,6 +249,204 @@ public struct FreeSynthTimbre: Sendable, Equatable {
         detune: 0.0008,
         attackPitchBend: 0
     )
+
+    /// Round, grounded sub-bass with gentle upper warmth and punchy attack settle.
+    public static let deepBass = FreeSynthTimbre(
+        harmonic2: 0.20,
+        harmonic3: 0.06,
+        harmonic4: 0,
+        inharmonicRatio: 2.0,
+        harmonicDecay: 0.24,
+        detune: 0.0006,
+        attackPitchBend: 0.014,
+        subOctave: 0.52,
+        sawMix: 0.22,
+        brightness: 0.42
+    )
+
+    /// Expressive analog synth bass with warm filtered harmonics.
+    public static let warmBass = FreeSynthTimbre(
+        harmonic2: 0.26,
+        harmonic3: 0.12,
+        harmonic4: 0.04,
+        inharmonicRatio: 4.0,
+        harmonicDecay: 0.30,
+        detune: 0.0014,
+        attackPitchBend: 0.010,
+        subOctave: 0.34,
+        sawMix: 0.48,
+        brightness: 0.52
+    )
+
+    /// Fluid, singing analog lead with gentle stereo chorus, vibrato, and resonant filter warmth.
+    public static let analogLead = FreeSynthTimbre(
+        harmonic2: 0.22,
+        harmonic3: 0.10,
+        harmonic4: 0.05,
+        inharmonicRatio: 4.0,
+        harmonicDecay: 1.40,
+        detune: 0.0028,
+        attackPitchBend: 0,
+        tremoloRate: 4.2,
+        tremoloDepth: 0.04,
+        sawMix: 0.62,
+        brightness: 0.54,
+        filterResonance: 0.26,
+        filterEnvAmount: 0.18,
+        filterEnvDecay: 0.22,
+        vibratoRate: 5.1,
+        vibratoDepth: 0.0038
+    )
+
+    /// Airy harp / muted synth pluck for rhythmic arpeggios and shimmering melodies.
+    public static let softPluck = FreeSynthTimbre(
+        harmonic2: 0.30,
+        harmonic3: 0.15,
+        harmonic4: 0.10,
+        inharmonicRatio: 4.0,
+        harmonicDecay: 0.20,
+        detune: 0.0016,
+        attackPitchBend: 0.009,
+        sawMix: 0.28,
+        brightness: 0.52,
+        filterResonance: 0.18,
+        filterEnvAmount: 0.40,
+        filterEnvDecay: 0.14
+    )
+
+    /// Lush bowed string ensemble with warm stereo chorus, woody filter, gentle vibrato, and bow air.
+    public static let warmStrings = FreeSynthTimbre(
+        harmonic2: 0.28,
+        harmonic3: 0.16,
+        harmonic4: 0.06,
+        inharmonicRatio: 2.0,
+        harmonicDecay: 2.40,
+        detune: 0.0044,
+        attackPitchBend: 0,
+        subOctave: 0.18,
+        sawMix: 0.82,
+        brightness: 0.48,
+        filterResonance: 0.18,
+        filterEnvAmount: 0.16,
+        filterEnvDecay: 0.55,
+        vibratoRate: 4.9,
+        vibratoDepth: 0.0046,
+        breathNoise: 0.055
+    )
+
+    /// Warm Juno/Prophet-style polyphonic chord synth with lush stereo width and velvety filter bloom.
+    public static let polySynth = FreeSynthTimbre(
+        harmonic2: 0.24,
+        harmonic3: 0.11,
+        harmonic4: 0.05,
+        inharmonicRatio: 2.0,
+        harmonicDecay: 0.90,
+        detune: 0.0036,
+        attackPitchBend: 0.003,
+        tremoloRate: 2.2,
+        tremoloDepth: 0.04,
+        subOctave: 0.16,
+        sawMix: 0.72,
+        brightness: 0.44,
+        filterResonance: 0.24,
+        filterEnvAmount: 0.34,
+        filterEnvDecay: 0.34
+    )
+
+    /// Fat Moog-inspired analog bass with sub weight and punchy resonant filter envelope.
+    public static let moogBass = FreeSynthTimbre(
+        harmonic2: 0.22,
+        harmonic3: 0.08,
+        harmonic4: 0,
+        inharmonicRatio: 2.0,
+        harmonicDecay: 0.32,
+        detune: 0.0012,
+        attackPitchBend: 0.012,
+        subOctave: 0.58,
+        sawMix: 0.68,
+        brightness: 0.32,
+        filterResonance: 0.32,
+        filterEnvAmount: 0.42,
+        filterEnvDecay: 0.16
+    )
+
+    /// Crisp acoustic harp / nylon-string pluck with bright initial sparkle melting into warm body.
+    public static let acousticHarp = FreeSynthTimbre(
+        harmonic2: 0.32,
+        harmonic3: 0.18,
+        harmonic4: 0.12,
+        inharmonicRatio: 4.0,
+        harmonicDecay: 0.24,
+        detune: 0.0014,
+        attackPitchBend: 0.010,
+        sawMix: 0.42,
+        brightness: 0.46,
+        filterResonance: 0.20,
+        filterEnvAmount: 0.46,
+        filterEnvDecay: 0.12
+    )
+
+    /// Breathy, expressive wooden flute with soft air texture and singing vibrato.
+    public static let airFlute = FreeSynthTimbre(
+        harmonic2: 0.16,
+        harmonic3: 0.04,
+        harmonic4: 0,
+        inharmonicRatio: 2.0,
+        harmonicDecay: 1.20,
+        detune: 0.0012,
+        attackPitchBend: 0.006,
+        sawMix: 0.12,
+        brightness: 0.62,
+        filterResonance: 0.12,
+        filterEnvAmount: 0.18,
+        filterEnvDecay: 0.18,
+        vibratoRate: 5.4,
+        vibratoDepth: 0.0052,
+        breathNoise: 0.11
+    )
+
+    /// Warm, mellow Karplus–Strong nylon-string acoustic guitar pluck.
+    public static let nylonGuitar = FreeSynthTimbre(
+        harmonic2: 0.18,
+        harmonic3: 0.06,
+        harmonic4: 0,
+        harmonicDecay: 0.30,
+        detune: 0.0010,
+        attackPitchBend: 0,
+        brightness: 0.38,
+        physicalString: true
+    )
+
+    /// Crisp, warm Karplus–Strong steel-string acoustic guitar pluck.
+    public static let steelGuitar = FreeSynthTimbre(
+        harmonic2: 0.24,
+        harmonic3: 0.12,
+        harmonic4: 0,
+        harmonicDecay: 0.40,
+        detune: 0.0012,
+        attackPitchBend: 0,
+        brightness: 0.62,
+        physicalString: true
+    )
+
+    /// Soft, ethereal vocal choir pad morphing organically from "Ooh" to "Aah" with `brightness`.
+    public static let vocalChoir = FreeSynthTimbre(
+        harmonic2: 0.30,
+        harmonic3: 0.16,
+        harmonic4: 0.08,
+        inharmonicRatio: 2.0,
+        harmonicDecay: 3.00,
+        detune: 0.0046,
+        attackPitchBend: 0,
+        subOctave: 0.14,
+        sawMix: 0.90,
+        brightness: 0.42,
+        filterResonance: 0.10,
+        vibratoRate: 4.7,
+        vibratoDepth: 0.0044,
+        breathNoise: 0.075,
+        formantMix: 0.88
+    )
 }
 
 /// Musical scale helper for mapping screen positions, steps, or puzzle combos onto
@@ -203,6 +486,14 @@ public struct FreeScale: Sendable, Equatable {
 
     public static func hirajoshi(rootMIDI: Double = 60) -> FreeScale {
         FreeScale(rootMIDI: rootMIDI, intervals: [0, 2, 3, 7, 8])
+    }
+
+    public static func minor(rootMIDI: Double = 60) -> FreeScale {
+        FreeScale(rootMIDI: rootMIDI, intervals: [0, 2, 3, 5, 7, 8, 10])
+    }
+
+    public static func mixolydian(rootMIDI: Double = 60) -> FreeScale {
+        FreeScale(rootMIDI: rootMIDI, intervals: [0, 2, 4, 5, 7, 9, 10])
     }
 
     // MARK: - Pitch mapping
