@@ -38,7 +38,7 @@ struct FreeAudioVoiceCommand {
     var delayFrames: Int = 0
 }
 
-/// Trigger/modulation command for a real-time polyphonic synth voice or master ambience.
+/// Trigger/modulation command for a real-time polyphonic synth voice or master ambience/reverb/bus.
 struct FreeAudioSynthCommand {
     enum Kind: UInt8 {
         case none
@@ -49,10 +49,15 @@ struct FreeAudioSynthCommand {
         case setVolume
         case setBrightness
         case setAmbience
+        case setHallReverb
+        case setBedReverb
+        case setBedVolume
         case releaseAll
+        case releaseBedVoices
     }
 
     var kind: Kind = .none
+    var bus: FreeAudioBus = .sfx
     var voiceID: UInt64 = 0
     var frequency: Double = 440
     var volume: Float = 0
@@ -131,6 +136,14 @@ private struct FreeAudioActiveSynthVoice {
     var breathNoise: Double = 0
     var noiseState: UInt64 = 0x9E37_79B9_7F4A_7C15
     var breathLp: Double = 0
+    var hammerNoise: Double = 0
+    var hammerEnv: Double = 1.0
+    var hammerDecayMul: Double = 1.0
+    var hammerLp: Double = 0
+    var hammerHp: Double = 0
+    var h2Ratio: Double = 2.0
+    var h3Ratio: Double = 3.0
+    var h4Ratio: Double = 4.0
 
     var formantMix: Double = 0
     var f1LowL: Double = 0
@@ -254,10 +267,13 @@ private struct FreeAudioPendingState {
 ///   are freed in `deinit` only after `AVAudioEngine` has stopped and detached the node.
 final class FreeAudioMixerState: @unchecked Sendable {
     static let maxVoices = 32
-    static let maxSynthVoices = 28
+    static let sfxSynthVoiceCount = 18
+    static let bedSynthVoiceCount = 18
+    static let maxSynthVoices = sfxSynthVoiceCount + bedSynthVoiceCount
     static let maxStringVoices = 12
     static let stringBufferSize = 1024 // Power of 2 for bitmask wrapping; down to ~47 Hz at 48 kHz
     static let maxClips = 512
+    static let maxChunkFrames = 512
 
     private let sampleRate: Double
     private let twoPiOverSR: Double
@@ -302,6 +318,30 @@ final class FreeAudioMixerState: @unchecked Sendable {
     private let delayLpAlpha: Float
     private var delayActiveFrames = 0
 
+    // Dedicated background `.bed` bus, stereo concert-hall reverb, and gentle master glue compressor.
+    private var hallReverb: FreeAudioHallReverb
+    private var hallReverbLevel: Float = 0
+    private var bedReverbLevel: Float = 0.65
+    private var bedGain: Float = 1.0
+    private var targetBedGain: Float = 1.0
+    private var bedGainGlideCoeff: Float = 1.0
+    private var bedScratchL = [Float](repeating: 0, count: maxChunkFrames)
+    private var bedScratchR = [Float](repeating: 0, count: maxChunkFrames)
+    private var reverbSendL = [Float](repeating: 0, count: maxChunkFrames)
+    private var reverbSendR = [Float](repeating: 0, count: maxChunkFrames)
+    // Gentle 2.2 kHz presence-carve SVF on `.bed` bus so foreground SFX stay crystal clear.
+    private var bedCarveLowL: Float = 0
+    private var bedCarveBandL: Float = 0
+    private var bedCarveLowR: Float = 0
+    private var bedCarveBandR: Float = 0
+    private let bedCarveA1: Float
+    private let bedCarveA2: Float
+    private let bedCarveA3: Float
+    // Gentle master glue compressor state.
+    private var compEnv: Float = 0
+    private let compAttackAlpha: Float
+    private let compReleaseAlpha: Float
+
     init(initialClips: [FreeAudioClipBuffer] = [], sampleRate: Double = 48_000) {
         self.sampleRate = sampleRate > 0 ? sampleRate : 48_000
         self.twoPiOverSR = (2.0 * .pi) / self.sampleRate
@@ -317,6 +357,15 @@ final class FreeAudioMixerState: @unchecked Sendable {
         self.delayBufferR = [Float](repeating: 0, count: bufLen)
         self.delayHpAlpha = Float(1.0 - exp(-2.0 * .pi * 190.0 / self.sampleRate))
         self.delayLpAlpha = Float(1.0 - exp(-2.0 * .pi * 3100.0 / self.sampleRate))
+        self.hallReverb = FreeAudioHallReverb(sampleRate: self.sampleRate)
+        let carveG = Float(tan(.pi * min(2200.0, self.sampleRate * 0.30) / self.sampleRate))
+        let carveK: Float = 1.25
+        let cA1 = 1.0 / (1.0 + carveG * (carveG + carveK))
+        self.bedCarveA1 = cA1
+        self.bedCarveA2 = carveG * cA1
+        self.bedCarveA3 = carveG * carveG * cA1
+        self.compAttackAlpha = Float(1.0 - exp(-1.0 / (0.012 * self.sampleRate)))
+        self.compReleaseAlpha = Float(1.0 - exp(-1.0 / (0.240 * self.sampleRate)))
         ownedBuffers.reserveCapacity(initialClips.count * 2)
         for buffer in initialClips {
             guard nextClipIndex < Self.maxClips else { break }
@@ -424,6 +473,10 @@ final class FreeAudioMixerState: @unchecked Sendable {
                 stringVoices[i].active = false
             }
             clearDelayBus()
+            hallReverb.clear()
+            bedCarveLowL = 0; bedCarveBandL = 0
+            bedCarveLowR = 0; bedCarveBandR = 0
+            compEnv = 0
         }
 
         for i in 0..<drained.clipCount {
@@ -442,32 +495,160 @@ final class FreeAudioMixerState: @unchecked Sendable {
         leftPtr.initialize(repeating: 0, count: frameCount)
         rightPtr.initialize(repeating: 0, count: frameCount)
 
-        var anyActive = renderClipVoices(frameCount: frameCount, leftPtr: leftPtr, rightPtr: rightPtr)
-        if renderSynthVoices(frameCount: frameCount, leftPtr: leftPtr, rightPtr: rightPtr) {
-            anyActive = true
+        // Render in fixed <=512-frame chunks so scratch buses never allocate on the audio thread.
+        var offset = 0
+        while offset < frameCount {
+            let chunk = min(Self.maxChunkFrames, frameCount - offset)
+            let outL = leftPtr.advanced(by: offset)
+            let outR = rightPtr.advanced(by: offset)
+            renderChunk(frameCount: chunk, leftPtr: outL, rightPtr: outR)
+            offset += chunk
+        }
+    }
+
+    private func renderChunk(
+        frameCount: Int,
+        leftPtr: UnsafeMutablePointer<Float>,
+        rightPtr: UnsafeMutablePointer<Float>
+    ) {
+        // 1. Foreground `.sfx` bus: PCM clips, Karplus–Strong strings, and `.sfx` synth voices (0..<18).
+        var sfxActive = renderClipVoices(frameCount: frameCount, leftPtr: leftPtr, rightPtr: rightPtr)
+        if renderSynthVoices(
+            voiceRange: 0..<Self.sfxSynthVoiceCount,
+            frameCount: frameCount,
+            leftPtr: leftPtr,
+            rightPtr: rightPtr
+        ) {
+            sfxActive = true
         }
         if renderStringVoices(frameCount: frameCount, leftPtr: leftPtr, rightPtr: rightPtr) {
-            anyActive = true
+            sfxActive = true
         }
 
         if ambienceLevel > 0.001 || delayActiveFrames > 0 {
-            if applyStereoAmbience(frameCount: frameCount, leftPtr: leftPtr, rightPtr: rightPtr, dryActive: anyActive) {
-                anyActive = true
+            if applyStereoAmbience(frameCount: frameCount, leftPtr: leftPtr, rightPtr: rightPtr, dryActive: sfxActive) {
+                sfxActive = true
             }
         }
 
-        // Gentle soft-clip & non-finite safety guard when many voices overlap simultaneously.
+        // 2. Background `.bed` bus (18..<36): isolated scratch buffer with smooth gain ramp & mid carve.
+        for i in 0..<frameCount {
+            bedScratchL[i] = 0
+            bedScratchR[i] = 0
+        }
+        let bedActive: Bool = bedScratchL.withUnsafeMutableBufferPointer { bL in
+            bedScratchR.withUnsafeMutableBufferPointer { bR in
+                renderSynthVoices(
+                    voiceRange: Self.sfxSynthVoiceCount..<Self.maxSynthVoices,
+                    frameCount: frameCount,
+                    leftPtr: bL.baseAddress!,
+                    rightPtr: bR.baseAddress!
+                )
+            }
+        }
+
+        if bedActive {
+            let a1 = bedCarveA1
+            let a2 = bedCarveA2
+            let a3 = bedCarveA3
+            for i in 0..<frameCount {
+                if bedGain != targetBedGain {
+                    bedGain += (targetBedGain - bedGain) * bedGainGlideCoeff
+                    if abs(bedGain - targetBedGain) < 0.0002 { bedGain = targetBedGain }
+                }
+                let rawL = bedScratchL[i]
+                let rawR = bedScratchR[i]
+
+                // Subtle -2 dB presence dip at ~2.2 kHz so gameplay clicks & chimes sit clearly on top.
+                let v3L = rawL - bedCarveLowL
+                let v1L = a1 * bedCarveBandL + a2 * v3L
+                let v2L = bedCarveLowL + a2 * bedCarveBandL + a3 * v3L
+                bedCarveBandL = 2.0 * v1L - bedCarveBandL
+                bedCarveLowL = 2.0 * v2L - bedCarveLowL
+
+                let v3R = rawR - bedCarveLowR
+                let v1R = a1 * bedCarveBandR + a2 * v3R
+                let v2R = bedCarveLowR + a2 * bedCarveBandR + a3 * v3R
+                bedCarveBandR = 2.0 * v1R - bedCarveBandR
+                bedCarveLowR = 2.0 * v2R - bedCarveLowR
+
+                bedScratchL[i] = (rawL - v1L * 0.22) * bedGain
+                bedScratchR[i] = (rawR - v1R * 0.22) * bedGain
+            }
+        } else if bedGain != targetBedGain {
+            // Keep smooth gain ramp progressing even during silent rests.
+            for _ in 0..<frameCount {
+                bedGain += (targetBedGain - bedGain) * bedGainGlideCoeff
+            }
+            if abs(bedGain - targetBedGain) < 0.0002 { bedGain = targetBedGain }
+        }
+
+        // 3. Stereo concert-hall reverb fed independently by `sfx * hallReverb` and `bed * bedReverb`.
+        let sfxVerbSend = sfxActive && hallReverbLevel > 0.001
+        let bedVerbSend = bedActive && bedReverbLevel > 0.001 && bedGain > 0.001
+        let anyVerbSend = sfxVerbSend || bedVerbSend
+        let runHallVerb = anyVerbSend || hallReverb.isTailActive
+
+        if runHallVerb {
+            let sfxSend = sfxVerbSend ? hallReverbLevel : 0
+            let bedSend = bedVerbSend ? bedReverbLevel : 0
+            for i in 0..<frameCount {
+                reverbSendL[i] = leftPtr[i] * sfxSend + bedScratchL[i] * bedSend
+                reverbSendR[i] = rightPtr[i] * sfxSend + bedScratchR[i] * bedSend
+            }
+        }
+
+        // Mix dry `.bed` into master stereo output.
+        if bedActive {
+            for i in 0..<frameCount {
+                leftPtr[i] += bedScratchL[i]
+                rightPtr[i] += bedScratchR[i]
+            }
+        }
+
+        var anyActive = sfxActive || bedActive
+        if runHallVerb {
+            let verbProduced: Bool = reverbSendL.withUnsafeBufferPointer { sL in
+                reverbSendR.withUnsafeBufferPointer { sR in
+                    hallReverb.processAndMix(
+                        frameCount: frameCount,
+                        sendL: sL.baseAddress!,
+                        sendR: sR.baseAddress!,
+                        outL: leftPtr,
+                        outR: rightPtr,
+                        sendActive: anyVerbSend
+                    )
+                }
+            }
+            if verbProduced { anyActive = true }
+        }
+
+        // 4. Gentle master glue compressor + soft-clip & non-finite safety guard.
         if anyActive {
+            let threshold: Float = 0.58
+            let slope: Float = 1.0 - (1.0 / 2.4)
+            let atk = compAttackAlpha
+            let rel = compReleaseAlpha
+            var env = compEnv
             for i in 0..<frameCount {
                 var l = leftPtr[i]
                 var r = rightPtr[i]
                 if !l.isFinite { l = 0 }
                 if !r.isFinite { r = 0 }
-                if l > 0.85 || l < -0.85 { l = tanh(l) }
-                if r > 0.85 || r < -0.85 { r = tanh(r) }
+                let level = max(abs(l), abs(r))
+                env += (level - env) * (level > env ? atk : rel)
+                if env > threshold {
+                    let over = env - threshold
+                    let gain = (threshold + over * (1.0 - slope)) / max(env, 1e-6)
+                    l *= gain
+                    r *= gain
+                }
+                if l > 0.92 || l < -0.92 { l = tanh(l) }
+                if r > 0.92 || r < -0.92 { r = tanh(r) }
                 leftPtr[i] = l
                 rightPtr[i] = r
             }
+            compEnv = env
         }
     }
 
@@ -581,6 +762,7 @@ final class FreeAudioMixerState: @unchecked Sendable {
     // MARK: - Real-time polyphonic ADSR synth rendering
 
     private func renderSynthVoices(
+        voiceRange: Range<Int>,
         frameCount: Int,
         leftPtr: UnsafeMutablePointer<Float>,
         rightPtr: UnsafeMutablePointer<Float>
@@ -590,7 +772,7 @@ final class FreeAudioMixerState: @unchecked Sendable {
         let twoPiOverSR = self.twoPiOverSR
         let panAlpha = self.panSmoothing
 
-        for v in 0..<Self.maxSynthVoices {
+        for v in voiceRange {
             guard synthVoices[v].voiceID != 0 else { continue }
 
             var outStart = 0
@@ -613,6 +795,7 @@ final class FreeAudioMixerState: @unchecked Sendable {
             let hasTremolo = voice.tremoloRate > 0 && voice.tremoloDepth > 1e-4
             let hasVibrato = voice.vibratoRate > 0 && voice.vibratoDepth > 1e-5
             let hasBreath = voice.breathNoise > 1e-4
+            let hasHammer = voice.hammerNoise > 1e-4
             let hasFormants = voice.formantMix > 1e-4
             let tremoloStep = voice.tremoloRate * twoPiOverSR
             let vibratoStep = voice.vibratoRate * twoPiOverSR
@@ -720,19 +903,19 @@ final class FreeAudioMixerState: @unchecked Sendable {
                     overtones += sin(voice.phaseSub) * voice.subWeight
                 }
                 if hasH2 && voice.h2Env > 1e-4 {
-                    voice.phase2 += step * 2.0
+                    voice.phase2 += step * voice.h2Ratio
                     if voice.phase2 >= twoPi { voice.phase2 -= twoPi }
                     overtones += sin(voice.phase2) * voice.h2Weight * voice.h2Env
                     voice.h2Env *= voice.h2DecayMul
                 }
                 if hasH3 && voice.h3Env > 1e-4 {
-                    voice.phase3 += step * 3.0
+                    voice.phase3 += step * voice.h3Ratio
                     if voice.phase3 >= twoPi { voice.phase3 -= twoPi }
                     overtones += sin(voice.phase3) * voice.h3Weight * voice.h3Env
                     voice.h3Env *= voice.h3DecayMul
                 }
                 if hasH4 && voice.h4Env > 1e-4 {
-                    voice.phase4 += step * voice.inharmonicRatio
+                    voice.phase4 += step * voice.h4Ratio
                     if voice.phase4 >= twoPi { voice.phase4 -= twoPi }
                     overtones += sin(voice.phase4) * voice.h4Weight * voice.h4Env
                     voice.h4Env *= voice.h4DecayMul
@@ -743,6 +926,16 @@ final class FreeAudioMixerState: @unchecked Sendable {
                     voice.breathLp += (white - voice.breathLp) * 0.28
                     let airBoost = 1.0 + 1.4 * voice.filterEnv
                     overtones += voice.breathLp * voice.breathNoise * airBoost
+                }
+                if hasHammer && voice.hammerEnv > 1e-4 {
+                    voice.noiseState = voice.noiseState &* 6364136223846793005 &+ 1
+                    let white = Double(Int64(bitPattern: voice.noiseState) >> 33) / Double(Int32.max)
+                    // Soft band-passed felt hammer thump decaying cleanly within ~25 ms.
+                    voice.hammerLp += (white - voice.hammerLp) * 0.22
+                    voice.hammerHp += (voice.hammerLp - voice.hammerHp) * 0.05
+                    let feltStrike = voice.hammerLp - voice.hammerHp
+                    overtones += feltStrike * voice.hammerNoise * voice.hammerEnv
+                    voice.hammerEnv *= voice.hammerDecayMul
                 }
 
                 var sigL = baseL * 0.68 + overtones
@@ -924,8 +1117,25 @@ final class FreeAudioMixerState: @unchecked Sendable {
             if ambienceLevel <= 0.001 {
                 clearDelayBus()
             }
+        case .setHallReverb:
+            hallReverbLevel = min(max(command.volume, 0), 1)
+        case .setBedReverb:
+            bedReverbLevel = min(max(command.volume, 0), 1)
+        case .setBedVolume:
+            targetBedGain = min(max(command.volume, 0), 1)
+            if command.glideSeconds > 0.001 {
+                bedGainGlideCoeff = Float(1.0 - exp(-1.0 / ((command.glideSeconds / 3.0) * sampleRate)))
+            } else {
+                bedGain = targetBedGain
+                bedGainGlideCoeff = 1.0
+            }
         case .releaseAll:
             for i in 0..<Self.maxSynthVoices where synthVoices[i].voiceID != 0 {
+                synthVoices[i].autoReleaseFrames = -1
+                synthVoices[i].stage = .release
+            }
+        case .releaseBedVoices:
+            for i in Self.sfxSynthVoiceCount..<Self.maxSynthVoices where synthVoices[i].voiceID != 0 {
                 synthVoices[i].autoReleaseFrames = -1
                 synthVoices[i].stage = .release
             }
@@ -935,14 +1145,20 @@ final class FreeAudioMixerState: @unchecked Sendable {
     private func activateSynthVoice(_ command: FreeAudioSynthCommand) {
         voiceAgeCounter &+= 1
 
+        // Isolated voice pools: `.sfx` owns 0..<18, `.bed` owns 18..<36 so long background tails
+        // can never steal foreground gameplay voices (and vice versa).
+        let poolRange: Range<Int> = command.bus == .bed
+            ? Self.sfxSynthVoiceCount..<Self.maxSynthVoices
+            : 0..<Self.sfxSynthVoiceCount
+
         // Prefer a free slot; next steal the quietest voice already in release; else steal oldest.
         var target = -1
         var quietestReleaseIndex = -1
         var quietestReleaseLevel = Double.greatestFiniteMagnitude
-        var oldestIndex = 0
+        var oldestIndex = poolRange.lowerBound
         var oldestAge = UInt64.max
 
-        for i in 0..<Self.maxSynthVoices {
+        for i in poolRange {
             if synthVoices[i].voiceID == 0 {
                 target = i
                 break
@@ -1006,6 +1222,20 @@ final class FreeAudioMixerState: @unchecked Sendable {
         voice.vibratoRamp = 0
         voice.vibratoRampStep = 1.0 / max(1.0, 0.32 * sr)
         voice.breathNoise = timbre.breathNoise
+        voice.hammerNoise = timbre.hammerNoise
+        voice.hammerEnv = 1.0
+        voice.hammerDecayMul = exp(-1.0 / (0.014 * sr))
+        let b = timbre.stringStiffness
+        if b > 1e-7 {
+            voice.h2Ratio = 2.0 * sqrt(1.0 + b * 4.0)
+            voice.h3Ratio = 3.0 * sqrt(1.0 + b * 9.0)
+            let r4 = timbre.inharmonicRatio
+            voice.h4Ratio = r4 * sqrt(1.0 + b * r4 * r4)
+        } else {
+            voice.h2Ratio = 2.0
+            voice.h3Ratio = 3.0
+            voice.h4Ratio = timbre.inharmonicRatio
+        }
         voice.formantMix = timbre.formantMix
         voice.noiseState = 0x9E37_79B9_7F4A_7C15 ^ (command.voiceID &* 0xBF58_476D_1CE4_E5B9)
         voice.h2Weight = timbre.harmonic2

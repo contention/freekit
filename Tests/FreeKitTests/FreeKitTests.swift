@@ -1298,6 +1298,88 @@ final class FreeKitTests: XCTestCase {
         XCTAssertLessThanOrEqual(morphed.peak, 1.0)
     }
 
+    func testFeltPianoHallReverbAndIsolatedBedBus() {
+        // Pitch-weighted piano envelope: bass strings ring noticeably longer than treble strings.
+        let bassEnv = FreeEnvelope.piano(pitchMIDI: 45, sustain: 0.8, felt: 0.6)
+        let trebleEnv = FreeEnvelope.piano(pitchMIDI: 81, sustain: 0.8, felt: 0.6)
+        XCTAssertGreaterThan(bassEnv.release, trebleEnv.release * 1.8)
+        XCTAssertGreaterThan(FreeSynthTimbre.feltPiano.hammerNoise, 0)
+        XCTAssertGreaterThan(FreeSynthTimbre.feltPiano.stringStiffness, 0)
+        XCTAssertGreaterThan(FreeSynthTimbre.concertPiano.brightness, FreeSynthTimbre.feltPiano.brightness)
+
+        let mixer = FreeAudioMixerState(sampleRate: 48_000)
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .setBedReverb, volume: 0.78))
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .setBedVolume, volume: 1.0, glideSeconds: 0))
+
+        func renderStats(_ frames: Int) -> (rmsL: Float, rmsR: Float, peak: Float, finite: Bool) {
+            var l = [Float](repeating: 0, count: frames)
+            var r = [Float](repeating: 0, count: frames)
+            l.withUnsafeMutableBufferPointer { lb in
+                r.withUnsafeMutableBufferPointer { rb in
+                    let abl = AudioBufferList.allocate(maximumBuffers: 2)
+                    defer { free(abl.unsafeMutablePointer) }
+                    abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * MemoryLayout<Float>.size), mData: lb.baseAddress)
+                    abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * MemoryLayout<Float>.size), mData: rb.baseAddress)
+                    mixer.render(frameCount: frames, into: abl.unsafeMutablePointer)
+                }
+            }
+            let finite = l.allSatisfy(\.isFinite) && r.allSatisfy(\.isFinite)
+            let peak = max(l.reduce(0) { max($0, abs($1)) }, r.reduce(0) { max($0, abs($1)) })
+            let sumL = l.reduce(Float(0)) { $0 + $1 * $1 }
+            let sumR = r.reduce(Float(0)) { $0 + $1 * $1 }
+            return (sqrt(sumL / Float(frames)), sqrt(sumR / Float(frames)), peak, finite)
+        }
+
+        // Fill all 18 bed voices with felt piano chords and verify hall reverb + glue compressor stay clean.
+        for i in 0..<18 {
+            let midi = 48.0 + Double((i % 9) * 2)
+            mixer.pushSynth(FreeAudioSynthCommand(
+                kind: .noteOn,
+                bus: .bed,
+                voiceID: UInt64(500 + i),
+                frequency: FreeScale.frequency(forMIDI: midi),
+                volume: 0.20,
+                pan: Float(i % 5 - 2) * 0.2,
+                delayFrames: i * 120,
+                autoReleaseFrames: 9600,
+                timbre: .feltPiano,
+                envelope: FreeEnvelope.piano(pitchMIDI: midi, sustain: 0.75, felt: 0.6)
+            ))
+        }
+
+        let bedBurst = renderStats(9600)
+        XCTAssertTrue(bedBurst.finite)
+        XCTAssertGreaterThan(bedBurst.rmsL, 0.03)
+        XCTAssertLessThanOrEqual(bedBurst.peak, 1.0)
+
+        // Smoothly fade the bed bus down to silence and confirm foreground `.sfx` still plays cleanly.
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .releaseBedVoices))
+        mixer.pushSynth(FreeAudioSynthCommand(kind: .setBedVolume, volume: 0.0, glideSeconds: 0.03))
+        _ = renderStats(9600)
+        let fadedBed = renderStats(4800)
+        // Hall reverb tail should still bloom softly and remain finite.
+        XCTAssertTrue(fadedBed.finite)
+        XCTAssertGreaterThan(fadedBed.rmsR, 0.0004)
+
+        // Trigger a foreground `.sfx` note while bed is faded to 0 and confirm it is full loudness.
+        mixer.pushSynth(FreeAudioSynthCommand(
+            kind: .noteOn,
+            bus: .sfx,
+            voiceID: 900,
+            frequency: 523.25,
+            volume: 0.50,
+            pan: 0,
+            delayFrames: 0,
+            autoReleaseFrames: 4800,
+            timbre: .concertPiano,
+            envelope: .keys
+        ))
+        let sfxHit = renderStats(4800)
+        XCTAssertTrue(sfxHit.finite)
+        XCTAssertGreaterThan(sfxHit.rmsL, 0.05)
+        XCTAssertLessThanOrEqual(sfxHit.peak, 1.0)
+    }
+
     // MARK: - Helpers
 
     private func relativeLuminance(_ color: UIColor) -> Double {

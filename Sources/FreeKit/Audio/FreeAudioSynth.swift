@@ -15,6 +15,18 @@ public struct FreeAudioVoice: Hashable, Sendable {
     let id: UInt64
 }
 
+/// Output bus routing for real-time synth voices in `FreeAudio`.
+///
+/// - `.sfx`: foreground gameplay notes, chords, and interactive voices (default).
+/// - `.bed`: continuous generative background music with independent fade-in/out gain
+///   (`setBedVolume(_:fadeSeconds:)`), dedicated concert-hall reverb send (`bedReverb`),
+///   subtle presence carving so gameplay cues stay clear, and an isolated voice pool so
+///   long background tails never steal foreground gameplay voices.
+public enum FreeAudioBus: UInt8, Sendable, Equatable {
+    case sfx = 0
+    case bed = 1
+}
+
 /// Procedural drum & percussion voices synthesized lazily by `FreeAudio.shared.playDrum(...)`.
 ///
 /// Zero bundled audio files: every drum voice is generated procedurally at the active hardware
@@ -88,6 +100,27 @@ public struct FreeEnvelope: Sendable, Equatable {
 
     /// Warm polyphonic chord envelope that blooms immediately and rings smoothly.
     public static let chord = FreeEnvelope(attack: 0.014, decay: 0.55, sustainLevel: 0.36, release: 1.65)
+
+    /// Two-stage acoustic piano decay (crisp hammer prompt settling into a warm singing tail).
+    public static let piano = FreeEnvelope(attack: 0.006, decay: 0.55, sustainLevel: 0.28, release: 2.80)
+
+    /// Pitch-weighted acoustic piano envelope where bass strings naturally ring longer than treble
+    /// and `felt` (`0` = open concert grand, `1` = muted bedroom felt upright) softens the attack.
+    public static func piano(
+        pitchMIDI: Double,
+        sustain: Double = 0.72,
+        felt: Double = 0.55
+    ) -> FreeEnvelope {
+        let hz = FreeScale.frequency(forMIDI: pitchMIDI)
+        let pitchFactor = min(max(260.0 / max(55.0, hz), 0.42), 1.85)
+        let clampedSustain = min(max(sustain, 0), 1)
+        let clampedFelt = min(max(felt, 0), 1)
+        let attack = 0.004 + clampedFelt * 0.010
+        let decay = min(0.85, max(0.22, 0.48 * pitchFactor))
+        let sustainLevel = 0.22 + 0.24 * clampedSustain
+        let release = min(6.5, max(0.95, 2.4 * pitchFactor * (0.55 + 0.85 * clampedSustain)))
+        return FreeEnvelope(attack: attack, decay: decay, sustainLevel: sustainLevel, release: release)
+    }
 }
 
 /// Declarative harmonic timbre for `FreeAudio`'s real-time polyphonic synthesizer.
@@ -142,6 +175,12 @@ public struct FreeSynthTimbre: Sendable, Equatable {
     /// When `true`, routes one-shot `playNote` / `playChord` calls through FreeKit's real-time
     /// Karplus–Strong plucked-string physical model (`brightness` shapes pick/wood damping).
     public var physicalString: Bool
+    /// Short (~22 ms) band-passed felt hammer strike transient (`0...0.6`) that decays immediately
+    /// after note contact, unlike continuous `breathNoise`. Gives piano presets realistic acoustic touch.
+    public var hammerNoise: Double
+    /// Acoustic piano string stiffness dispersion coefficient (`0...0.004`), stretching upper
+    /// partials subtly upward (`f * n * sqrt(1 + B * n²)`) for warm acoustic piano shimmer.
+    public var stringStiffness: Double
 
     public init(
         harmonic2: Double = 0.28,
@@ -163,7 +202,9 @@ public struct FreeSynthTimbre: Sendable, Equatable {
         vibratoDepth: Double = 0,
         breathNoise: Double = 0,
         formantMix: Double = 0,
-        physicalString: Bool = false
+        physicalString: Bool = false,
+        hammerNoise: Double = 0,
+        stringStiffness: Double = 0
     ) {
         self.harmonic2 = harmonic2
         self.harmonic3 = harmonic3
@@ -185,6 +226,8 @@ public struct FreeSynthTimbre: Sendable, Equatable {
         self.breathNoise = min(max(breathNoise, 0), 0.35)
         self.formantMix = min(max(formantMix, 0), 1.0)
         self.physicalString = physicalString
+        self.hammerNoise = min(max(hammerNoise, 0), 0.6)
+        self.stringStiffness = min(max(stringStiffness, 0), 0.004)
     }
 
     // MARK: - Starter presets
@@ -446,6 +489,61 @@ public struct FreeSynthTimbre: Sendable, Equatable {
         vibratoDepth: 0.0044,
         breathNoise: 0.075,
         formantMix: 0.88
+    )
+
+    /// Intimate muted bedroom felt upright piano with soft hammer contact, warm detuned trichord
+    /// unison, stretched acoustic string dispersion, and velvety low-pass body bloom.
+    public static let feltPiano = FreeSynthTimbre(
+        harmonic2: 0.46,
+        harmonic3: 0.22,
+        harmonic4: 0.10,
+        inharmonicRatio: 4.0,
+        harmonicDecay: 0.85,
+        detune: 0.0020,
+        attackPitchBend: 0.002,
+        sawMix: 0.32,
+        brightness: 0.34,
+        filterResonance: 0.06,
+        filterEnvAmount: 0.28,
+        filterEnvDecay: 0.34,
+        hammerNoise: 0.22,
+        stringStiffness: 0.00038
+    )
+
+    /// Warm character upright piano sitting halfway between muted felt and open concert grand.
+    public static let uprightPiano = FreeSynthTimbre(
+        harmonic2: 0.50,
+        harmonic3: 0.26,
+        harmonic4: 0.14,
+        inharmonicRatio: 4.0,
+        harmonicDecay: 1.05,
+        detune: 0.0028,
+        attackPitchBend: 0.002,
+        sawMix: 0.38,
+        brightness: 0.44,
+        filterResonance: 0.08,
+        filterEnvAmount: 0.34,
+        filterEnvDecay: 0.38,
+        hammerNoise: 0.19,
+        stringStiffness: 0.00044
+    )
+
+    /// Open, resonant concert grand piano with crisp hammer articulation and singing upper overtones.
+    public static let concertPiano = FreeSynthTimbre(
+        harmonic2: 0.52,
+        harmonic3: 0.28,
+        harmonic4: 0.16,
+        inharmonicRatio: 4.0,
+        harmonicDecay: 1.25,
+        detune: 0.0015,
+        attackPitchBend: 0.0015,
+        sawMix: 0.44,
+        brightness: 0.56,
+        filterResonance: 0.08,
+        filterEnvAmount: 0.38,
+        filterEnvDecay: 0.46,
+        hammerNoise: 0.15,
+        stringStiffness: 0.00024
     )
 }
 

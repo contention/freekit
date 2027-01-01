@@ -83,6 +83,54 @@ public final class FreeAudio {
         }
     }
 
+    /// Diffuse stereo concert-hall reverb send for foreground `.sfx` voices (`0...1`, defaults to `0`).
+    /// Uses a lock-free Schroeder/Freeverb hall diffuser with 16 ms pre-delay and 160 Hz bass high-pass.
+    public var hallReverb: Float = 0 {
+        didSet {
+            let clamped = min(max(hallReverb, 0), 1)
+            if clamped != hallReverb {
+                hallReverb = clamped
+                return
+            }
+            guard clamped != oldValue else { return }
+            mixerState?.pushSynth(FreeAudioSynthCommand(kind: .setHallReverb, volume: clamped))
+        }
+    }
+
+    /// Diffuse stereo concert-hall reverb send for background `.bed` voices (`0...1`, defaults to `0.65`).
+    public var bedReverb: Float = 0.65 {
+        didSet {
+            let clamped = min(max(bedReverb, 0), 1)
+            if clamped != bedReverb {
+                bedReverb = clamped
+                return
+            }
+            guard clamped != oldValue else { return }
+            mixerState?.pushSynth(FreeAudioSynthCommand(kind: .setBedReverb, volume: clamped))
+        }
+    }
+
+    /// Current target gain for the continuous background `.bed` bus (`0...1`, defaults to `1.0`).
+    /// Use `setBedVolume(_:fadeSeconds:)` for smooth click-free fade-ins, fade-outs, and ducking.
+    public private(set) var bedVolume: Float = 1.0
+
+    /// Smoothly ramps the background `.bed` bus gain toward `volume` (`0...1`) over `fadeSeconds`.
+    public func setBedVolume(_ volume: Float, fadeSeconds: Double = 0.6) {
+        let clamped = min(max(volume, 0), 1)
+        bedVolume = clamped
+        mixerState?.pushSynth(FreeAudioSynthCommand(
+            kind: .setBedVolume,
+            volume: clamped,
+            glideSeconds: max(0, fadeSeconds)
+        ))
+    }
+
+    /// Transitions every currently active voice on the background `.bed` bus into its release tail
+    /// without interrupting foreground `.sfx` cues.
+    public func releaseBedVoices() {
+        mixerState?.pushSynth(FreeAudioSynthCommand(kind: .releaseBedVoices))
+    }
+
     private static let logger = Logger(subsystem: "com.contention.freekit", category: "Audio")
 
     private static let clackTiers = 8
@@ -304,14 +352,16 @@ public final class FreeAudio {
         timbre: FreeSynthTimbre = .feltRhodes,
         envelope: FreeEnvelope = .sustainedKeys,
         volume: Float = 0.45,
-        pan: Float = 0
+        pan: Float = 0,
+        bus: FreeAudioBus = .sfx
     ) -> FreeAudioVoice? {
         noteOn(
             frequency: FreeScale.frequency(forMIDI: midi),
             timbre: timbre,
             envelope: envelope,
             volume: volume,
-            pan: pan
+            pan: pan,
+            bus: bus
         )
     }
 
@@ -322,7 +372,8 @@ public final class FreeAudio {
         timbre: FreeSynthTimbre = .feltRhodes,
         envelope: FreeEnvelope = .sustainedKeys,
         volume: Float = 0.45,
-        pan: Float = 0
+        pan: Float = 0,
+        bus: FreeAudioBus = .sfx
     ) -> FreeAudioVoice? {
         guard isEnabled, frequency > 10 else { return nil }
         ensureReadyForPlayback()
@@ -331,6 +382,7 @@ public final class FreeAudio {
         let id = allocateSynthVoiceID()
         mixerState.pushSynth(FreeAudioSynthCommand(
             kind: .noteOn,
+            bus: bus,
             voiceID: id,
             frequency: frequency,
             volume: max(0, volume),
@@ -458,7 +510,7 @@ public final class FreeAudio {
     }
 
     /// Plays a one-shot generative note with full control over pitch, timbre, ADSR envelope,
-    /// gate `hold` duration, stereo pan, and optional sample-accurate `delaySeconds`.
+    /// gate `hold` duration, stereo pan, optional sample-accurate `delaySeconds`, and output `bus`.
     public func playNote(
         midi: Double,
         timbre: FreeSynthTimbre = .feltRhodes,
@@ -466,7 +518,8 @@ public final class FreeAudio {
         hold: Double = 0.08,
         volume: Float = 0.45,
         pan: Float = 0,
-        delaySeconds: Double = 0
+        delaySeconds: Double = 0,
+        bus: FreeAudioBus = .sfx
     ) {
         playNote(
             frequency: FreeScale.frequency(forMIDI: midi),
@@ -475,7 +528,8 @@ public final class FreeAudio {
             hold: hold,
             volume: volume,
             pan: pan,
-            delaySeconds: delaySeconds
+            delaySeconds: delaySeconds,
+            bus: bus
         )
     }
 
@@ -487,7 +541,8 @@ public final class FreeAudio {
         hold: Double = 0.08,
         volume: Float = 0.45,
         pan: Float = 0,
-        delaySeconds: Double = 0
+        delaySeconds: Double = 0,
+        bus: FreeAudioBus = .sfx
     ) {
         guard isEnabled, frequency > 10 else { return }
         ensureReadyForPlayback()
@@ -498,6 +553,7 @@ public final class FreeAudio {
         let holdFrames = max(1, Int((max(envelope.attack, hold) * sampleRate).rounded()))
         mixerState.pushSynth(FreeAudioSynthCommand(
             kind: .noteOn,
+            bus: bus,
             voiceID: id,
             frequency: frequency,
             volume: max(0, volume),
@@ -519,7 +575,8 @@ public final class FreeAudio {
         strumSeconds: Double = 0.025,
         volume: Float = 0.34,
         pan: Float = 0,
-        spread: Float = 0.28
+        spread: Float = 0.28,
+        bus: FreeAudioBus = .sfx
     ) {
         guard isEnabled, !midiNotes.isEmpty else { return }
         ensureReadyForPlayback()
@@ -537,7 +594,8 @@ public final class FreeAudio {
                 hold: hold,
                 volume: perNoteGain,
                 pan: notePan,
-                delaySeconds: Double(index) * max(0, strumSeconds)
+                delaySeconds: Double(index) * max(0, strumSeconds),
+                bus: bus
             )
         }
     }
@@ -1332,6 +1390,11 @@ public final class FreeAudio {
         if ambience > 0.001 {
             state.pushSynth(FreeAudioSynthCommand(kind: .setAmbience, volume: ambience))
         }
+        if hallReverb > 0.001 {
+            state.pushSynth(FreeAudioSynthCommand(kind: .setHallReverb, volume: hallReverb))
+        }
+        state.pushSynth(FreeAudioSynthCommand(kind: .setBedReverb, volume: bedReverb))
+        state.pushSynth(FreeAudioSynthCommand(kind: .setBedVolume, volume: bedVolume, glideSeconds: 0))
         mixerState = state
 
         let node = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
